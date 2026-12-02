@@ -1,12 +1,13 @@
 name: Catalog batch
 
 # Импорт пачками: каждая задача берёт несколько книг и уходит.
-# 11klasov ограничивает скачивание с одного адреса (примерно 5–6 книг),
-# поэтому маленькие задачи с разных машин работают лучше одной длинной.
+# 11klasov даёт скачать примерно 65 МБ с одного адреса, потом отвечает 403.
+# Поэтому маленькие задачи с разных машин работают лучше одной длинной.
 # Список книг для задач строится по факту: чего ещё нет в датасете.
 #
-# Расписание каждые 30 минут: каждая волна добирает недостающее и сама
-# останавливается, когда загружать больше нечего.
+# Волны идут одна за другой сами: в конце запуска следующий workflow
+# ставится в очередь через GitHub API. Расписание — страховка на случай,
+# если цепочка оборвётся. Когда загружать нечего, цепочка останавливается.
 on:
   schedule:
     - cron: '*/30 * * * *'
@@ -28,10 +29,6 @@ on:
         description: 'Предмет (пусто — все)'
         required: false
         default: ''
-      max_jobs:
-        description: 'Сколько задач за волну (не больше 250)'
-        required: false
-        default: '250'
       delay:
         description: 'Пауза между книгами, секунд'
         required: false
@@ -40,13 +37,22 @@ on:
         description: 'Откуда брать PDF: source или telegram'
         required: false
         default: 'source'
+      generation:
+        description: 'Номер волны в цепочке (служебное)'
+        required: false
+        default: '0'
+      pause:
+        description: 'Пауза перед следующей волной, секунд (служебное)'
+        required: false
+        default: '600'
+
+permissions:
+  contents: read
+  actions: write
 
 concurrency:
   group: catalog-batch
   cancel-in-progress: false
-
-permissions:
-  contents: read
 
 jobs:
   plan:
@@ -69,12 +75,12 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           CHUNK: ${{ inputs.chunk_size || '3' }}
-          MAX_JOBS: ${{ inputs.max_jobs || '250' }}
+          MAX_JOBS: '250'
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
-          node - <<'JS'
-          const fs = require('fs');
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
           const repo = process.env.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog';
           const token = process.env.HF_TOKEN || '';
 
@@ -95,27 +101,25 @@ jobs:
             return have;
           }
 
-          (async () => {
-            const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
-            const have = await listHave();
-            const chunk = Math.max(1, Number(process.env.CHUNK) || 3);
-            const grade = Number(process.env.GRADE) || 0;
-            const subject = String(process.env.SUBJECT || '').trim();
-            const missing = all.filter(
-              (b) =>
-                !have.has(b.id) &&
-                (!grade || Number(b.grade) === grade) &&
-                (!subject || b.subject === subject),
-            );
-            const maxJobs = Math.max(1, Math.min(250, Number(process.env.MAX_JOBS) || 250));
-            const chunks = [];
-            for (let i = 0; i < missing.length && chunks.length < maxJobs; i += chunk) {
-              chunks.push(missing.slice(i, i + chunk).map((b) => b.id).join(','));
-            }
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `chunks=${JSON.stringify(chunks)}\n`);
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `total=${missing.length}\n`);
-            console.log(`в HF: ${have.size}, не хватает: ${missing.length}, задач: ${chunks.length} по ${chunk}`);
-          })();
+          const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+          const have = await listHave();
+          const chunk = Math.max(1, Number(process.env.CHUNK) || 3);
+          const grade = Number(process.env.GRADE) || 0;
+          const subject = String(process.env.SUBJECT || '').trim();
+          const missing = all.filter(
+            (b) =>
+              !have.has(b.id) &&
+              (!grade || Number(b.grade) === grade) &&
+              (!subject || b.subject === subject),
+          );
+          const maxJobs = Math.max(1, Math.min(250, Number(process.env.MAX_JOBS) || 250));
+          const chunks = [];
+          for (let i = 0; i < missing.length && chunks.length < maxJobs; i += chunk) {
+            chunks.push(missing.slice(i, i + chunk).map((b) => b.id).join(','));
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `chunks=${JSON.stringify(chunks)}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `total=${missing.length}\n`);
+          console.log(`в HF: ${have.size}, не хватает: ${missing.length}, задач: ${chunks.length} по ${chunk}`);
           JS
 
   import:
@@ -157,3 +161,64 @@ jobs:
           args=(--via hf --ids "$IDS" --delay "$DELAY")
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
           node tools/catalog-import/index.mjs "${args[@]}"
+
+  next:
+    needs: [plan, import]
+    if: ${{ always() && needs.plan.outputs.total != '0' && fromJson(inputs.generation || '0') < 40 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Осталось ли что грузить
+        id: left
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+        run: |
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          const repo = process.env.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog';
+          const token = process.env.HF_TOKEN || '';
+          const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+          const have = new Set();
+          let url = `https://huggingface.co/api/datasets/${repo}/tree/main/catalog?recursive=false&limit=1000`;
+          while (url) {
+            const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+            if (!res.ok) break;
+            const page = await res.json();
+            if (!Array.isArray(page)) break;
+            for (const f of page) if (f.path.endsWith('.pdf')) have.add(f.path.split('/').pop().replace(/\.pdf$/, ''));
+            const m = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') || '');
+            url = m ? m[1] : '';
+          }
+          const missing = all.filter((b) => !have.has(b.id)).length;
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `missing=${missing}\n`);
+          console.log(`осталось: ${missing}`);
+          JS
+
+      - name: Следующая волна
+        if: steps.left.outputs.missing != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT: ${{ fromJson(inputs.generation || '0') + 1 }}
+          PAUSE: ${{ inputs.pause || '600' }}
+          CHUNK: ${{ inputs.chunk_size || '3' }}
+          PARALLEL: ${{ inputs.max_parallel || '20' }}
+          DELAY: ${{ inputs.delay || '2' }}
+        run: |
+          echo "пауза $PAUSE с, чтобы адреса остыли"
+          sleep "$PAUSE"
+          gh workflow run catalog-batch.yml \
+            -R "$GITHUB_REPOSITORY" \
+            -f chunk_size="$CHUNK" \
+            -f max_parallel="$PARALLEL" \
+            -f delay="$DELAY" \
+            -f generation="$NEXT" \
+            -f pause="$PAUSE"
