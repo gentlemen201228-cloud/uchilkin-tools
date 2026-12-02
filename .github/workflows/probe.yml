@@ -14,8 +14,8 @@ jobs:
 
       - name: Лимит одного адреса
         run: |
-          node - <<'JS'
-          const fs = require('fs');
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
           const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
           const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
           const ip = await (await fetch('https://ifconfig.me')).text();
