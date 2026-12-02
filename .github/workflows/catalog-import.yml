@@ -1,10 +1,18 @@
 name: Catalog import
 
+# Ручной импорт учебников с so.11klasov.net.
+# PDF не попадают на устройство владельца: GitHub Actions качает их и сразу
+# кладёт в выбранное хранилище (Hugging Face или части в чате бота), а в
+# tgcloud остаётся карточка и ссылки.
 on:
   workflow_dispatch:
     inputs:
+      storage:
+        description: 'Хранилище: hf или telegram'
+        required: false
+        default: 'hf'
       ids:
-        description: 'Конкретные id через запятую'
+        description: 'Конкретные id через запятую (например, so-20719)'
         required: false
         default: ''
       grade:
@@ -12,27 +20,27 @@ on:
         required: false
         default: ''
       subject:
-        description: 'Предмет (пусто — все)'
+        description: 'Предмет (например, Алгебра, пусто — все)'
         required: false
         default: ''
       limit:
         description: 'Сколько книг за запуск (0 — все под фильтром)'
         required: false
-        default: '0'
+        default: '1'
       delay:
-        description: 'Пауза между книгами, секунд'
+        description: 'Пауза между книгами и частями, секунд'
         required: false
-        default: '2'
+        default: '1.5'
       index:
         description: 'Сразу разметить импортированное (true/false)'
         required: false
         default: 'false'
       force:
-        description: 'Перекачать уже добавленные (true/false)'
+        description: 'Перекачать и обновить уже добавленные (true/false)'
         required: false
         default: 'false'
       from:
-        description: 'Источник: source или telegram'
+        description: 'Откуда брать PDF: source (11klasov) или telegram (уже загруженные части)'
         required: false
         default: 'source'
 
@@ -55,6 +63,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+
+      - name: Зависимости
+        run: npm ci --ignore-scripts
 
       - name: Импорт в хранилище и каталог
         env:
@@ -63,7 +75,7 @@ jobs:
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
-          STORAGE: hf
+          STORAGE: ${{ inputs.storage }}
           IDS: ${{ inputs.ids }}
           GRADE: ${{ inputs.grade }}
           SUBJECT: ${{ inputs.subject }}
@@ -82,11 +94,13 @@ jobs:
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
           node tools/catalog-import/index.mjs "${args[@]}"
 
-      - name: Poppler и OCR
+      - name: Poppler и OCR (для разметки)
         if: ${{ inputs.index != 'false' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-rus
+          pdftotext -v 2>&1 | head -1
+          tesseract --version 2>&1 | head -1
 
       - name: Разметка импортированного
         if: ${{ inputs.index != 'false' }}
