@@ -42,9 +42,9 @@ on:
         required: false
         default: 'false'
       from:
-        description: 'Откуда брать PDF: source (11klasov) или telegram (уже загруженные части)'
+        description: 'Откуда брать PDF: worker, source или telegram'
         required: false
-        default: 'source'
+        default: 'worker'
       max_minutes:
         description: 'Бюджет времени на запуск, минут (0 — без ограничения)'
         required: false
@@ -83,6 +83,8 @@ jobs:
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
+          CATALOG_PROXY_KEY: ${{ secrets.CATALOG_PROXY_KEY }}
+          CATALOG_WORKER: ${{ vars.CATALOG_WORKER || 'https://catalog.uchilkin.online' }}
           STORAGE: ${{ inputs.storage || 'hf' }}
           IDS: ${{ inputs.ids || '' }}
           GRADE: ${{ inputs.grade || '' }}
@@ -90,7 +92,7 @@ jobs:
           LIMIT: ${{ inputs.limit || '0' }}
           DELAY: ${{ inputs.delay || '8' }}
           FORCE: ${{ inputs.force || 'false' }}
-          FROM: ${{ inputs.from || 'source' }}
+          FROM: ${{ inputs.from || 'worker' }}
           MAX_MINUTES: ${{ inputs.max_minutes || '320' }}
         run: |
           args=(--via "$STORAGE")
