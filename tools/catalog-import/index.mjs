@@ -351,8 +351,9 @@ async function main() {
     if (args.subject && String(row.subject) !== args.subject) return false;
     return true;
   });
-  if (args.limit) list = list.slice(0, args.limit);
-  if (args.offset) list = list.slice(args.offset, args.offset + (args.limit || list.length));
+  // Срез для пакетного импорта: offset — с какой книги, limit — сколько.
+  const start = args.offset || 0;
+  list = list.slice(start, start + (args.limit || list.length));
 
   log(`модулей в сборке: ${Object.keys(SOURCES).length}`);
   log(`хранилище: ${via}`);
