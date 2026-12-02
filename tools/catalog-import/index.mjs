@@ -50,6 +50,17 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const MAX_PDF_BYTES = 220 * 1024 * 1024;
 
+/* Скачивание через Cloudflare: источник отдаёт ~65 МБ на IP, а адреса
+   Cloudflare не упираются в этот лимит так быстро, как адреса GitHub. */
+const WORKER_URL = String(process.env.CATALOG_WORKER || 'https://catalog.uchilkin.online')
+  .trim()
+  .replace(/\/+$/, '');
+const PROXY_KEY = String(process.env.CATALOG_PROXY_KEY || '').trim();
+
+function viaWorker(url) {
+  return `${WORKER_URL}/dl?u=${encodeURIComponent(url)}&key=${encodeURIComponent(PROXY_KEY)}`;
+}
+
 /* -------------------------------- аргументы -------------------------------- */
 
 function parseArgs(argv) {
@@ -142,9 +153,10 @@ function sleep(ms) {
 }
 
 /** Скачать PDF во временный файл, не держа книгу в памяти целиком. */
-async function downloadPdf(url, dest) {
+async function downloadPdf(url, dest, from = '') {
   let lastError = null;
-  let target = url;
+  const wrap = (value) => (from === 'worker' ? viaWorker(value) : value);
+  let target = wrap(url);
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
       const res = await fetch(target, {
@@ -170,7 +182,7 @@ async function downloadPdf(url, dest) {
         const html = await res.text();
         const found = html.match(/\/download\/\d+\/[^"'\s]+\.pdf/i);
         if (found) {
-          target = new URL(found[0].replace(/&amp;/g, '&'), SOURCE_REFERER).href;
+          target = wrap(new URL(found[0].replace(/&amp;/g, '&'), SOURCE_REFERER).href);
           throw new Error('страница книги — повтор по прямой ссылке');
         }
         throw new Error('источник отдал HTML, а не PDF');
@@ -379,7 +391,10 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const via = String(args.via || 'hf').toLowerCase();
   if (!['hf', 'telegram'].includes(via)) throw new Error(`неизвестное хранилище: ${via}`);
-  if (args.from && args.from !== 'telegram') throw new Error(`неизвестный источник: ${args.from}`);
+  if (args.from && !['telegram', 'worker'].includes(args.from)) {
+    throw new Error(`неизвестный источник: ${args.from}`);
+  }
+  if (args.from === 'worker' && !PROXY_KEY) throw new Error('нет CATALOG_PROXY_KEY');
   if (args.from === 'telegram' && via !== 'hf') {
     throw new Error('--from telegram имеет смысл только вместе с --via hf');
   }
@@ -465,7 +480,7 @@ async function main() {
             fs.rmSync(dest, { force: true });
             log(`${prefix}: загружено в HF`);
           } else {
-            size = await downloadPdf(row.source, dest);
+            size = await downloadPdf(row.source, dest, args.from);
             log(`${prefix}: скачано ${(size / 1024 / 1024).toFixed(1)} МБ`);
             const bytes = fs.readFileSync(dest);
             await uploadPdf(hfPath, bytes);
@@ -473,7 +488,7 @@ async function main() {
             log(`${prefix}: загружено в HF`);
           }
         } else {
-          size = await downloadPdf(row.source, dest);
+          size = await downloadPdf(row.source, dest, args.from);
           log(`${prefix}: скачано ${(size / 1024 / 1024).toFixed(1)} МБ`);
           const bytes = fs.readFileSync(dest);
           parts = await uploadToTelegram(row.id, bytes, args.delay);

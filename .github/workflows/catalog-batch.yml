@@ -34,9 +34,9 @@ on:
         required: false
         default: '2'
       from:
-        description: 'Откуда брать PDF: source или telegram'
+        description: 'Откуда брать PDF: worker, source или telegram'
         required: false
-        default: 'source'
+        default: 'worker'
       generation:
         description: 'Номер волны в цепочке (служебное)'
         required: false
@@ -154,9 +154,11 @@ jobs:
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
+          CATALOG_PROXY_KEY: ${{ secrets.CATALOG_PROXY_KEY }}
+          CATALOG_WORKER: ${{ vars.CATALOG_WORKER || 'https://catalog.uchilkin.online' }}
           IDS: ${{ matrix.ids }}
           DELAY: ${{ inputs.delay || '2' }}
-          FROM: ${{ inputs.from || 'source' }}
+          FROM: ${{ inputs.from || 'worker' }}
         run: |
           args=(--via hf --ids "$IDS" --delay "$DELAY")
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
@@ -212,6 +214,7 @@ jobs:
           CHUNK: ${{ inputs.chunk_size || '3' }}
           PARALLEL: ${{ inputs.max_parallel || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
+          FROM: ${{ inputs.from || 'worker' }}
         run: |
           NEXT=$((GEN + 1))
           echo "пауза $PAUSE с, чтобы адреса остыли"
@@ -221,5 +224,6 @@ jobs:
             -f chunk_size="$CHUNK" \
             -f max_parallel="$PARALLEL" \
             -f delay="$DELAY" \
+            -f from="$FROM" \
             -f generation="$NEXT" \
             -f pause="$PAUSE"
