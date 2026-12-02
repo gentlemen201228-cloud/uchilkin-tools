@@ -207,12 +207,13 @@ jobs:
         if: steps.left.outputs.missing != '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEXT: ${{ fromJson(inputs.generation || '0') + 1 }}
+          GEN: ${{ inputs.generation || '0' }}
           PAUSE: ${{ inputs.pause || '600' }}
           CHUNK: ${{ inputs.chunk_size || '3' }}
           PARALLEL: ${{ inputs.max_parallel || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
         run: |
+          NEXT=$((GEN + 1))
           echo "пауза $PAUSE с, чтобы адреса остыли"
           sleep "$PAUSE"
           gh workflow run catalog-batch.yml \
