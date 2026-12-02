@@ -65,9 +65,6 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - name: Зависимости
-        run: npm ci --ignore-scripts
-
       - name: Импорт в хранилище и каталог
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
