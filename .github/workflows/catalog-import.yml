@@ -68,6 +68,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Зависимости
+        run: npm install --no-audit --no-fund
+
       - name: Импорт в хранилище и каталог
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}

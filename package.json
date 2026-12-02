@@ -1,0 +1,9 @@
+{
+  "name": "uchilkin-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Импорт учебников 1–11 классов в приватный датасет Hugging Face",
+  "dependencies": {
+    "@huggingface/hub": "^2.17.11"
+  }
+}
