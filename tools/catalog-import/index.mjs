@@ -178,7 +178,12 @@ async function downloadPdf(url, dest) {
       const length = Number(res.headers.get('content-length') || 0);
       if (length && length > MAX_PDF_BYTES) throw new Error(`слишком большой файл: ${length} байт`);
       const bytes = Buffer.from(await res.arrayBuffer());
-      if (bytes.length < 4 || bytes.subarray(0, 4).toString() !== '%PDF') {
+      const magic = bytes.subarray(0, 8).toString('latin1');
+      if (magic.startsWith('AT&T')) {
+        // Часть книг на источнике лежит в DJVU: переводим в PDF, иначе сайт не отрисует.
+        return await djvuToPdf(bytes, dest);
+      }
+      if (!magic.startsWith('%PDF')) {
         throw new Error('источник отдал не PDF');
       }
       if (bytes.length > MAX_PDF_BYTES) throw new Error(`слишком большой файл: ${bytes.length} байт`);
@@ -197,8 +202,27 @@ async function downloadPdf(url, dest) {
   throw lastError || new Error('скачивание не удалось');
 }
 
-/* -------------------------------- Hugging Face -------------------------------- */
+/* DJVU → PDF: на источнике часть учебников выложена в djvu, а сайту нужен PDF. */
+async function djvuToPdf(bytes, dest) {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const exec = promisify(execFile);
+  const src = `${dest}.djvu`;
+  fs.writeFileSync(src, bytes);
+  try {
+    await exec('ddjvu', ['-format=pdf', '-quality=90', src, dest], {
+      timeout: 600_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } finally {
+    fs.rmSync(src, { force: true });
+  }
+  const pdf = fs.readFileSync(dest);
+  if (pdf.subarray(0, 4).toString() !== '%PDF') throw new Error('DJVU не преобразовался в PDF');
+  return pdf.length;
+}
 
+/* -------------------------------- Hugging Face -------------------------------- */
 function hfResolveUrl(hfPath) {
   const encoded = String(hfPath)
     .split('/')
