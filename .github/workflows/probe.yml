@@ -3,44 +3,56 @@ name: Probe source
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Лимит и восстановление
+      - name: Telegram как загрузчик
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
         run: |
           node --input-type=module - <<'JS'
           import fs from 'node:fs';
+          const token = process.env.TELEGRAM_BOT_TOKEN;
+          const chat = process.env.TG_STORAGE_CHAT_ID;
           const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
-          const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
-          const sample = all.filter((b) => /%2Epdf$/i.test(b.source)).slice(300, 312);
-          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          async function grab(b) {
-            try {
-              const res = await fetch(b.source, { headers: { Referer: 'https://so.11klasov.net/', 'User-Agent': UA }, redirect: 'follow' });
-              const buf = Buffer.from(await res.arrayBuffer());
-              const pdf = buf.subarray(0, 4).toString() === '%PDF';
-              console.log(`${b.id}: HTTP ${res.status}, ${(buf.length / 1048576).toFixed(1)} МБ, pdf=${pdf}`);
-              return res.status === 200 && pdf;
-            } catch (err) {
-              console.log(`${b.id}: ошибка ${err.message}`);
-              return false;
-            }
+          const book = all.find((b) => b.id === 'so-669');
+          console.log('chat:', chat ? 'есть' : 'НЕТ', '| книга:', book.id);
+
+          const send = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+            method: 'POST',
+            body: (() => {
+              const fd = new FormData();
+              fd.set('chat_id', chat);
+              fd.set('document', book.source);
+              fd.set('disable_notification', 'true');
+              return fd;
+            })(),
+          });
+          const sent = await send.json();
+          if (!sent.ok) {
+            console.log('sendDocument FAIL:', JSON.stringify(sent).slice(0, 300));
+            process.exit(0);
           }
-          let i = 0;
-          console.log('--- серия до отказа ---');
-          let ok = 0;
-          for (; i < 6; i += 1) if (await grab(sample[i])) ok += 1;
-          console.log('успешно в серии:', ok);
-          for (const pause of [120, 120, 180]) {
-            console.log(`--- пауза ${pause} с ---`);
-            await sleep(pause * 1000);
-            if (i >= sample.length) break;
-            await grab(sample[i++]);
+          const doc = sent.result.document;
+          console.log('Telegram скачал:', doc.file_name, (doc.file_size / 1048576).toFixed(1), 'МБ', doc.mime_type);
+
+          const info = await (await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${doc.file_id}`)).json();
+          if (!info.ok) {
+            console.log('getFile FAIL:', JSON.stringify(info).slice(0, 300));
+            process.exit(0);
           }
+          const url = `https://api.telegram.org/file/bot${token}/${info.result.file_path}`;
+          const bin = await fetch(url);
+          const buf = Buffer.from(await bin.arrayBuffer());
+          console.log('скачано с Telegram:', (buf.length / 1048576).toFixed(1), 'МБ, pdf =', buf.subarray(0, 4).toString() === '%PDF');
           JS
