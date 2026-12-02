@@ -1,0 +1,22 @@
+name: Probe source
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: IP и ответ источника
+        run: |
+          echo "IP: $(curl -s -m 15 https://ifconfig.me)"
+          echo '--- headers ---'
+          curl -s -D - -o /tmp/body.bin -m 40 \
+            -H 'Referer: https://so.11klasov.net/' \
+            -H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36' \
+            'https://so.11klasov.net/download/12908/muz040-muzyka_-1kl_-uchebnik-chelysheva-t_v-kuznecova-v_v-2013-96s%2Epdf' | head -40
+          echo '--- body (первые 400 байт) ---'
+          head -c 400 /tmp/body.bin | tr -d '\0' | head -20
+          echo
+          echo "размер: $(stat -c %s /tmp/body.bin)"
