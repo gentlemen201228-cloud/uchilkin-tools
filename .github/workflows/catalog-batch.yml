@@ -41,6 +41,10 @@ on:
         required: false
         default: 'source'
 
+concurrency:
+  group: catalog-batch
+  cancel-in-progress: false
+
 permissions:
   contents: read
 

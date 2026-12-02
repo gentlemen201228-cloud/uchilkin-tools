@@ -191,10 +191,12 @@ async function downloadPdf(url, dest) {
       return bytes.length;
     } catch (err) {
       lastError = err;
+      const hard = err?.status === 403 || err?.status === 429;
+      // 403 — блокировка адреса, а не сбой сети: ждать и долбить бессмысленно,
+      // задача должна быстро уйти и уступить место свежей машине.
+      if (hard && attempt >= 2) break;
       if (attempt < 5) {
-        // 403/429 — антибот-пауза: ждём заметно дольше обычной ошибки сети.
-        const hard = err?.status === 403 || err?.status === 429;
-        const wait = hard ? attempt * 8000 + Math.random() * 3000 : 1500 * attempt;
+        const wait = hard ? 4000 : 1500 * attempt;
         await sleep(wait);
       }
     }
@@ -420,7 +422,6 @@ async function main() {
   let added = 0;
   let skipped = 0;
   let failed = 0;
-  let forbidden = 0;
   try {
     for (const [index, row] of list.entries()) {
       const prefix = `[${index + 1}/${list.length}] ${row.id}`;
@@ -501,14 +502,6 @@ async function main() {
       } catch (err) {
         failed += 1;
         log(`${prefix}: ошибка — ${String(err?.message || err).slice(0, 220)}`);
-        // Источник ограничивает частоту: после серии 403 берём паузу,
-        // иначе оставшиеся книги просто сгорят в отказах.
-        const hard = Number(err?.status) === 403 || Number(err?.status) === 429;
-        forbidden = hard ? forbidden + 1 : 0;
-        if (forbidden && forbidden % 3 === 0) {
-          log('источник ограничивает загрузку — пауза 4 минуты');
-          await sleep(4 * 60_000);
-        }
       }
       if (args.delay) await sleep(args.delay * 1000);
     }
