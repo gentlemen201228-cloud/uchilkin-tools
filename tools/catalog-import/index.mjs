@@ -244,6 +244,30 @@ async function hfExists(hfPath) {
   }
 }
 
+/* Один запрос вместо тысячи: какие PDF уже лежат в датасете.
+   Повторные запуски благодаря этому пропускают загруженное мгновенно. */
+async function listHfCatalog() {
+  const have = new Set();
+  let url = `https://huggingface.co/api/datasets/${HF_REPO}/tree/main/catalog?recursive=false&limit=1000`;
+  try {
+    while (url) {
+      const res = await fetch(url, { headers: HF_TOKEN ? { Authorization: `Bearer ${HF_TOKEN}` } : {} });
+      if (!res.ok) break;
+      const page = await res.json();
+      if (!Array.isArray(page)) break;
+      for (const file of page) {
+        if (file.path.endsWith('.pdf')) have.add(file.path.split('/').pop().replace(/\.pdf$/, ''));
+      }
+      const link = res.headers.get('link') || '';
+      const next = /<([^>]+)>;\s*rel="next"/.exec(link);
+      url = next ? next[1] : '';
+    }
+  } catch {
+    /* без списка просто проверим каждую книгу по одной */
+  }
+  return have;
+}
+
 async function uploadPdf(hfPath, bytes, contentType = 'application/pdf') {
   // Официальный клиент сам выбирает LFS для больших файлов.
   // Параллельные задачи пишут в один датасет: при конфликте коммита повторяем.
@@ -391,9 +415,12 @@ async function main() {
   let stoppedByBudget = false;
 
   const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'uchilkin-import-'));
+  const hfHave = via === 'hf' && !args.force ? await listHfCatalog() : new Set();
+  if (via === 'hf') log(`PDF уже в HF: ${hfHave.size}`);
   let added = 0;
   let skipped = 0;
   let failed = 0;
+  let forbidden = 0;
   try {
     for (const [index, row] of list.entries()) {
       const prefix = `[${index + 1}/${list.length}] ${row.id}`;
@@ -401,6 +428,11 @@ async function main() {
         stoppedByBudget = true;
         log(`бюджет ${budget} мин исчерпан — остальные книги в следующем запуске`);
         break;
+      }
+      // PDF уже загружен — не дёргаем ни каталог, ни источник.
+      if (hfHave.has(row.id) && !args.force) {
+        skipped += 1;
+        continue;
       }
       try {
         const status = await run({ action: 'catalog-status', catalog_id: row.id });
@@ -469,6 +501,14 @@ async function main() {
       } catch (err) {
         failed += 1;
         log(`${prefix}: ошибка — ${String(err?.message || err).slice(0, 220)}`);
+        // Источник ограничивает частоту: после серии 403 берём паузу,
+        // иначе оставшиеся книги просто сгорят в отказах.
+        const hard = Number(err?.status) === 403 || Number(err?.status) === 429;
+        forbidden = hard ? forbidden + 1 : 0;
+        if (forbidden && forbidden % 3 === 0) {
+          log('источник ограничивает загрузку — пауза 4 минуты');
+          await sleep(4 * 60_000);
+        }
       }
       if (args.delay) await sleep(args.delay * 1000);
     }

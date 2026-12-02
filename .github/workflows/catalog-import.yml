@@ -1,10 +1,15 @@
 name: Catalog import
 
-# Ручной импорт учебников с so.11klasov.net.
+# Импорт учебников с so.11klasov.net в приватный датасет Hugging Face.
 # PDF не попадают на устройство владельца: GitHub Actions качает их и сразу
-# кладёт в выбранное хранилище (Hugging Face или части в чате бота), а в
-# tgcloud остаётся карточка и ссылки.
+# кладёт в хранилище, а в tgcloud остаётся карточка и ссылки.
+#
+# Запускается и по расписанию: каждый прогон добирает то, чего ещё нет.
+# Уже загруженные книги пропускаются по списку файлов датасета, поэтому
+# повторный запуск почти ничего не стоит.
 on:
+  schedule:
+    - cron: '0 */3 * * *'
   workflow_dispatch:
     inputs:
       storage:
@@ -39,14 +44,14 @@ on:
         description: 'Перекачать и обновить уже добавленные (true/false)'
         required: false
         default: 'false'
-      max_minutes:
-        description: 'Бюджет времени на запуск, минут (0 — без ограничения)'
-        required: false
-        default: '320'
       from:
         description: 'Откуда брать PDF: source (11klasov) или telegram (уже загруженные части)'
         required: false
         default: 'source'
+      max_minutes:
+        description: 'Бюджет времени на запуск, минут (0 — без ограничения)'
+        required: false
+        default: '320'
 
 concurrency:
   group: catalog-import
@@ -81,15 +86,15 @@ jobs:
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
-          STORAGE: ${{ inputs.storage }}
-          IDS: ${{ inputs.ids }}
-          GRADE: ${{ inputs.grade }}
-          SUBJECT: ${{ inputs.subject }}
-          LIMIT: ${{ inputs.limit }}
-          DELAY: ${{ inputs.delay }}
-          MAX_MINUTES: ${{ inputs.max_minutes }}
-          FORCE: ${{ inputs.force }}
-          FROM: ${{ inputs.from }}
+          STORAGE: ${{ inputs.storage || 'hf' }}
+          IDS: ${{ inputs.ids || '' }}
+          GRADE: ${{ inputs.grade || '' }}
+          SUBJECT: ${{ inputs.subject || '' }}
+          LIMIT: ${{ inputs.limit || '0' }}
+          DELAY: ${{ inputs.delay || '8' }}
+          FORCE: ${{ inputs.force || 'false' }}
+          FROM: ${{ inputs.from || 'source' }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '320' }}
         run: |
           args=(--via "$STORAGE")
           if [ -n "$IDS" ]; then args+=(--ids "$IDS"); fi
@@ -97,12 +102,13 @@ jobs:
           if [ -n "$SUBJECT" ]; then args+=(--subject "$SUBJECT"); fi
           if [ -n "$LIMIT" ]; then args+=(--limit "$LIMIT"); fi
           if [ -n "$DELAY" ]; then args+=(--delay "$DELAY"); fi
+          if [ -n "$MAX_MINUTES" ]; then export MAX_MINUTES; fi
           if [ "$FORCE" = "true" ]; then args+=(--force); fi
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
           node tools/catalog-import/index.mjs "${args[@]}"
 
       - name: Poppler и OCR (для разметки)
-        if: ${{ inputs.index != 'false' }}
+        if: ${{ inputs.index == 'true' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-rus
@@ -110,7 +116,7 @@ jobs:
           tesseract --version 2>&1 | head -1
 
       - name: Разметка импортированного
-        if: ${{ inputs.index != 'false' }}
+        if: ${{ inputs.index == 'true' }}
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
