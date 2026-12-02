@@ -344,6 +344,13 @@ async function main() {
   log(`хранилище: ${via}`);
   log(`к импорту: ${list.length} из ${all.length}`);
 
+  // Бюджет времени: длинный импорт не должен падать по таймауту Actions.
+  // Когда минуты кончились, скрипт выходит штатно, а следующий запуск
+  // продолжит с того места: уже добавленные книги пропускаются.
+  const budget = Math.max(0, Number(process.env.MAX_MINUTES) || 0);
+  const startedAt = Date.now();
+  let stoppedByBudget = false;
+
   const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'uchilkin-import-'));
   let added = 0;
   let skipped = 0;
@@ -351,6 +358,11 @@ async function main() {
   try {
     for (const [index, row] of list.entries()) {
       const prefix = `[${index + 1}/${list.length}] ${row.id}`;
+      if (budget && (Date.now() - startedAt) / 60_000 >= budget) {
+        stoppedByBudget = true;
+        log(`бюджет ${budget} мин исчерпан — остальные книги в следующем запуске`);
+        break;
+      }
       try {
         const status = await run({ action: 'catalog-status', catalog_id: row.id });
         if (status?.exists && !args.force) {
@@ -425,7 +437,7 @@ async function main() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  log(`итог: добавлено ${added}, пропущено ${skipped}, ошибок ${failed}`);
+  log(`итог: добавлено ${added}, пропущено ${skipped}, ошибок ${failed}${stoppedByBudget ? ', пауза по времени' : ''}`);
 }
 
 function log(message) {

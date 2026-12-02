@@ -39,6 +39,10 @@ on:
         description: 'Перекачать и обновить уже добавленные (true/false)'
         required: false
         default: 'false'
+      max_minutes:
+        description: 'Бюджет времени на запуск, минут (0 — без ограничения)'
+        required: false
+        default: '320'
       from:
         description: 'Откуда брать PDF: source (11klasov) или telegram (уже загруженные части)'
         required: false
@@ -77,6 +81,7 @@ jobs:
           SUBJECT: ${{ inputs.subject }}
           LIMIT: ${{ inputs.limit }}
           DELAY: ${{ inputs.delay }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
           FORCE: ${{ inputs.force }}
           FROM: ${{ inputs.from }}
         run: |
