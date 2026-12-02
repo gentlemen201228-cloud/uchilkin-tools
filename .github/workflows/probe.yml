@@ -12,30 +12,35 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Лимит одного адреса
+      - name: Лимит и восстановление
         run: |
           node --input-type=module - <<'JS'
           import fs from 'node:fs';
           const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
           const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
-          const ip = await (await fetch('https://ifconfig.me')).text();
-          console.log('IP:', ip.trim());
-          const sample = all.filter((b) => /%2Epdf$/i.test(b.source)).slice(200, 214);
-          let ok = 0;
-          for (const [i, b] of sample.entries()) {
-            const started = Date.now();
+          const sample = all.filter((b) => /%2Epdf$/i.test(b.source)).slice(300, 312);
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          async function grab(b) {
             try {
-              const res = await fetch(b.source, {
-                headers: { Referer: 'https://so.11klasov.net/', 'User-Agent': UA },
-                redirect: 'follow',
-              });
+              const res = await fetch(b.source, { headers: { Referer: 'https://so.11klasov.net/', 'User-Agent': UA }, redirect: 'follow' });
               const buf = Buffer.from(await res.arrayBuffer());
               const pdf = buf.subarray(0, 4).toString() === '%PDF';
-              console.log(`${i + 1}. ${b.id}: HTTP ${res.status}, ${(buf.length / 1048576).toFixed(1)} МБ, pdf=${pdf}, ${Date.now() - started} мс`);
-              if (res.ok && pdf) ok += 1;
+              console.log(`${b.id}: HTTP ${res.status}, ${(buf.length / 1048576).toFixed(1)} МБ, pdf=${pdf}`);
+              return res.status === 200 && pdf;
             } catch (err) {
-              console.log(`${i + 1}. ${b.id}: ошибка ${err.message}`);
+              console.log(`${b.id}: ошибка ${err.message}`);
+              return false;
             }
           }
-          console.log('успешно:', ok, 'из', sample.length);
+          let i = 0;
+          console.log('--- серия до отказа ---');
+          let ok = 0;
+          for (; i < 6; i += 1) if (await grab(sample[i])) ok += 1;
+          console.log('успешно в серии:', ok);
+          for (const pause of [120, 120, 180]) {
+            console.log(`--- пауза ${pause} с ---`);
+            await sleep(pause * 1000);
+            if (i >= sample.length) break;
+            await grab(sample[i++]);
+          }
           JS
