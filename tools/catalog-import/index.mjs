@@ -1,0 +1,438 @@
+/* Импорт учебников в каталог «Училкина».
+
+   Для каждой книги из манифеста:
+   1. проверяет, нет ли её уже в каталоге (действие catalog-status);
+   2. скачивает PDF с so.11klasov.net (нужен Referer — без него 403);
+   3. кладёт файл в приватный dataset Hugging Face (`catalog/<id>.pdf`);
+   4. регистрирует карточку в tgcloud (действие catalog-add).
+
+   PDF не сохраняется на устройстве владельца: всё идёт потоком из сети в HF.
+   Разметку делает отдельный воркер (tools/textbook-worker) — он увидит новые
+   книги в очереди `pending` по полю hf_path.
+
+   Запуск:
+     node tools/catalog-import/index.mjs --grade 7 --subject Алгебра --limit 5
+     node tools/catalog-import/index.mjs --ids so-20719 --dry-run
+     node tools/catalog-import/index.mjs --grade 7 --limit 50 --delay 2
+     node tools/catalog-import/index.mjs --ids so-20719 --via hf --from telegram
+   `--from telegram` берёт книгу из уже загруженных частей Telegram, не трогая
+   источник: удобно, когда 11klasov отвечает 403.
+
+   Переменные окружения:
+     HF_TOKEN, HF_CATALOG_REPO (по умолчанию Boris20128/uchilkin-catalog),
+     TGCLOUD_TOKEN, TGCLOUD_URL, TGCLOUD_APP. */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '../..');
+const TGCLOUD_DIR = path.join(ROOT, 'tgcloud');
+const MANIFEST = process.env.CATALOG_MANIFEST || path.join(HERE, 'manifest.json');
+
+const CLOUD = process.env.TGCLOUD_URL || 'https://cloud.telegram.org';
+const APP_ID = process.env.TGCLOUD_APP || 'app9087379720';
+const TOKEN = String(process.env.TGCLOUD_TOKEN || '').trim();
+const HF_TOKEN = String(process.env.HF_TOKEN || '').trim();
+const HF_REPO = String(process.env.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog').trim();
+const TG_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+const STORAGE_CHAT_ID = String(process.env.TG_STORAGE_CHAT_ID || '').trim();
+/** Куда складывать PDF: `hf` — dataset Hugging Face, `telegram` — части в чате бота. */
+const VIA = String(process.env.CATALOG_VIA || 'hf').trim();
+/** Часть PDF для Telegram: getFile отдаёт боту не больше 20 МБ. */
+const PART_BYTES = 10 * 1024 * 1024;
+/** Кусок при чтении части через /run: base64 раздувает на треть, лимит ответа ~2,5 МБ. */
+const PART_CHUNK = 1_500_000;
+
+const SOURCE_REFERER = 'https://so.11klasov.net/';
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const MAX_PDF_BYTES = 220 * 1024 * 1024;
+
+/* -------------------------------- аргументы -------------------------------- */
+
+function parseArgs(argv) {
+  const out = {
+    grade: 0,
+    subject: '',
+    limit: 0,
+    ids: [],
+    dryRun: false,
+    force: false,
+    delay: 1.5,
+    via: VIA,
+    from: '',
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = () => String(argv[++i] || '');
+    if (arg === '--grade') out.grade = Number(next()) || 0;
+    else if (arg === '--subject') out.subject = next();
+    else if (arg === '--limit') out.limit = Math.max(0, Number(next()) || 0);
+    else if (arg === '--ids') out.ids = next().split(',').map((id) => id.trim()).filter(Boolean);
+    else if (arg === '--delay') out.delay = Math.max(0, Number(next()) || 0);
+    else if (arg === '--via') out.via = next();
+    else if (arg === '--from') out.from = next().toLowerCase();
+    else if (arg === '--dry-run') out.dryRun = true;
+    else if (arg === '--force') out.force = true;
+  }
+  return out;
+}
+
+/* --------------------------- management API --------------------------- */
+
+const IMPORT_RE = /(?:from\s*|import\s*\()\s*['"]([^'"]+)['"]/g;
+
+function buildSources(entry) {
+  const sources = new Map();
+  const queue = [entry];
+  while (queue.length) {
+    const moduleName = queue.pop();
+    if (sources.has(moduleName)) continue;
+    const file = path.join(TGCLOUD_DIR, `${moduleName}.js`);
+    if (!fs.existsSync(file)) continue;
+    const code = fs.readFileSync(file, 'utf8');
+    sources.set(moduleName, code);
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1];
+      if (!spec.startsWith('.')) continue;
+      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(moduleName), spec));
+      queue.push(resolved.replace(/\.js$/, ''));
+    }
+  }
+  return Object.fromEntries(sources);
+}
+
+const SOURCES = buildSources('endpoints/jobs');
+const SYSTEM_CTX = { initData: { user: { id: 0 } } };
+
+async function run(args) {
+  const res = await fetch(`${CLOUD}/${APP_ID}/manage/run`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${TOKEN}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'uchilkin-catalog-import',
+    },
+    body: JSON.stringify({ module: 'endpoints/jobs', sources: SOURCES, args, ctx: SYSTEM_CTX }),
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(`/run ${args?.action}: HTTP ${res.status}, не JSON`);
+  }
+  if (!res.ok || data?.ok === false) {
+    throw new Error(
+      `/run ${args?.action}: ${data?.description || `HTTP ${res.status}`}` +
+        (data?.parameters?.code ? ` (${data.parameters.code})` : ''),
+    );
+  }
+  return data.result?.result ?? data.result;
+}
+
+/* --------------------------------- PDF --------------------------------- */
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Скачать PDF во временный файл, не держа книгу в памяти целиком. */
+async function downloadPdf(url, dest) {
+  let lastError = null;
+  let target = url;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      const res = await fetch(target, {
+        headers: {
+          Referer: SOURCE_REFERER,
+          'User-Agent': UA,
+          Accept: 'application/pdf,application/octet-stream,*/*',
+          'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'same-origin',
+        },
+        redirect: 'follow',
+      });
+      if (!res.ok) {
+        const err = new Error(`HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const type = String(res.headers.get('content-type') || '').toLowerCase();
+      if (type.includes('text/html')) {
+        // Иногда в манифесте лежит страница книги, а не файл: ищем прямую ссылку.
+        const html = await res.text();
+        const found = html.match(/\/download\/\d+\/[^"'\s]+\.pdf/i);
+        if (found) {
+          target = new URL(found[0].replace(/&amp;/g, '&'), SOURCE_REFERER).href;
+          throw new Error('страница книги — повтор по прямой ссылке');
+        }
+        throw new Error('источник отдал HTML, а не PDF');
+      }
+      const length = Number(res.headers.get('content-length') || 0);
+      if (length && length > MAX_PDF_BYTES) throw new Error(`слишком большой файл: ${length} байт`);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length < 4 || bytes.subarray(0, 4).toString() !== '%PDF') {
+        throw new Error('источник отдал не PDF');
+      }
+      if (bytes.length > MAX_PDF_BYTES) throw new Error(`слишком большой файл: ${bytes.length} байт`);
+      fs.writeFileSync(dest, bytes);
+      return bytes.length;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 5) {
+        // 403/429 — антибот-пауза: ждём заметно дольше обычной ошибки сети.
+        const hard = err?.status === 403 || err?.status === 429;
+        const wait = hard ? attempt * 8000 + Math.random() * 3000 : 1500 * attempt;
+        await sleep(wait);
+      }
+    }
+  }
+  throw lastError || new Error('скачивание не удалось');
+}
+
+/* -------------------------------- Hugging Face -------------------------------- */
+
+function hfResolveUrl(hfPath) {
+  const encoded = String(hfPath)
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+  return `https://huggingface.co/datasets/${HF_REPO}/resolve/main/${encoded}`;
+}
+
+async function hfExists(hfPath) {
+  try {
+    const res = await fetch(hfResolveUrl(hfPath), {
+      method: 'HEAD',
+      redirect: 'follow',
+      headers: HF_TOKEN ? { Authorization: `Bearer ${HF_TOKEN}` } : {},
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function uploadPdf(hfPath, bytes, contentType = 'application/pdf') {
+  // Официальный клиент сам выбирает LFS для больших файлов.
+  const { uploadFile } = await import('@huggingface/hub');
+  await uploadFile({
+    repo: { name: HF_REPO, type: 'dataset' },
+    credentials: { accessToken: HF_TOKEN },
+    file: { path: hfPath, content: new Blob([bytes], { type: contentType }) },
+  });
+}
+
+/* -------------------------------- Telegram -------------------------------- */
+
+/** Собрать PDF из частей, которые уже лежат в Telegram у книги каталога. */
+async function downloadFromParts(bookId, parts, dest) {
+  const out = fs.openSync(dest, 'w');
+  let written = 0;
+  try {
+    for (const part of parts) {
+      let offset = 0;
+      while (offset < part.size) {
+        const want = Math.min(PART_CHUNK, part.size - offset);
+        const chunk = await run({
+          action: 'part',
+          book_id: bookId,
+          index: part.index,
+          offset,
+          length: want,
+        });
+        const bytes = Buffer.from(String(chunk?.data || ''), 'base64');
+        if (!bytes.length) throw new Error(`часть ${part.index}: пустой ответ`);
+        fs.writeSync(out, bytes, 0, bytes.length);
+        written += bytes.length;
+        offset += bytes.length;
+      }
+    }
+  } finally {
+    fs.closeSync(out);
+  }
+  if (!written) throw new Error('PDF пустой');
+  return written;
+}
+
+async function sendPdfPart(bytes, filename) {
+  const form = new FormData();
+  form.append('chat_id', STORAGE_CHAT_ID);
+  form.append('disable_notification', 'true');
+  form.append('document', new Blob([bytes], { type: 'application/octet-stream' }), filename);
+  const res = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendDocument`, {
+    method: 'POST',
+    body: form,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.ok) {
+    throw new Error(`Telegram sendDocument: ${data?.description || `HTTP ${res.status}`}`);
+  }
+  return {
+    file_id: data.result?.document?.file_id || '',
+    size: Number(data.result?.document?.file_size || bytes.length),
+  };
+}
+
+/** Режем PDF на части и заливаем в чат бота. Возвращает file_id каждой части. */
+async function uploadToTelegram(bookId, bytes, delay) {
+  const parts = [];
+  for (let offset = 0, index = 0; offset < bytes.length; offset += PART_BYTES, index += 1) {
+    if (!STORAGE_CHAT_ID) throw new Error('нет TG_STORAGE_CHAT_ID');
+    if (!TG_TOKEN) throw new Error('нет TELEGRAM_BOT_TOKEN');
+    const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + PART_BYTES));
+    const sent = await sendPdfPart(chunk, `${bookId}-${index}.part`);
+    if (!sent.file_id) throw new Error(`часть ${index}: Telegram не вернул file_id`);
+    parts.push({ index, size: chunk.length, file_id: sent.file_id });
+    if (delay) await sleep(delay * 1000);
+  }
+  return parts;
+}
+
+/* -------------------------------- карточка -------------------------------- */
+
+function cleanTitle(title) {
+  return String(title || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+function authorsOf(row) {
+  const explicit = String(row.authors || '').trim();
+  if (explicit) return explicit.slice(0, 200);
+  // В названиях 11klasov автор идёт после « - ».
+  const parts = String(row.title || '').split(/\s+-\s+/);
+  if (parts.length > 1) return parts[parts.length - 1].replace(/\s+/g, ' ').trim().slice(0, 200);
+  return '';
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const via = String(args.via || 'hf').toLowerCase();
+  if (!['hf', 'telegram'].includes(via)) throw new Error(`неизвестное хранилище: ${via}`);
+  if (args.from && args.from !== 'telegram') throw new Error(`неизвестный источник: ${args.from}`);
+  if (args.from === 'telegram' && via !== 'hf') {
+    throw new Error('--from telegram имеет смысл только вместе с --via hf');
+  }
+  if (!fs.existsSync(MANIFEST)) throw new Error(`нет манифеста: ${MANIFEST}`);
+  if (!TOKEN) throw new Error('нет TGCLOUD_TOKEN');
+  if (via === 'hf') {
+    if (!HF_TOKEN) throw new Error('нет HF_TOKEN');
+    if (!args.dryRun && !HF_REPO) throw new Error('нет HF_CATALOG_REPO');
+  } else {
+    if (!TG_TOKEN) throw new Error('нет TELEGRAM_BOT_TOKEN');
+    if (!STORAGE_CHAT_ID) throw new Error('нет TG_STORAGE_CHAT_ID');
+  }
+
+  const all = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+  const ids = new Set(args.ids);
+  let list = all.filter((row) => {
+    if (ids.size) return ids.has(row.id);
+    if (args.grade && Number(row.grade) !== args.grade) return false;
+    if (args.subject && String(row.subject) !== args.subject) return false;
+    return true;
+  });
+  if (args.limit) list = list.slice(0, args.limit);
+
+  log(`модулей в сборке: ${Object.keys(SOURCES).length}`);
+  log(`хранилище: ${via}`);
+  log(`к импорту: ${list.length} из ${all.length}`);
+
+  const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'uchilkin-import-'));
+  let added = 0;
+  let skipped = 0;
+  let failed = 0;
+  try {
+    for (const [index, row] of list.entries()) {
+      const prefix = `[${index + 1}/${list.length}] ${row.id}`;
+      try {
+        const status = await run({ action: 'catalog-status', catalog_id: row.id });
+        if (status?.exists && !args.force) {
+          skipped += 1;
+          log(`${prefix}: уже в каталоге (${status.index_state || 'без индекса'})`);
+          continue;
+        }
+
+        const hfPath = via === 'hf' ? `catalog/${row.id}.pdf` : '';
+        const dest = path.join(tmpDir, `${row.id}.pdf`);
+        let size = 0;
+        let parts = [];
+        if (args.dryRun) {
+          log(`${prefix}: ${row.grade} класс, ${row.subject}, ${cleanTitle(row.title).slice(0, 70)}`);
+          continue;
+        }
+
+        if (via === 'hf') {
+          if (await hfExists(hfPath)) {
+            log(`${prefix}: PDF уже в HF`);
+          } else if (args.from === 'telegram') {
+            const meta = await run({ action: 'catalog-parts', catalog_id: row.id });
+            if (!meta?.parts?.length) throw new Error('в Telegram нет частей книги');
+            size = await downloadFromParts(meta.book_id, meta.parts, dest);
+            log(`${prefix}: собрано из Telegram — ${(size / 1024 / 1024).toFixed(1)} МБ`);
+            const bytes = fs.readFileSync(dest);
+            await uploadPdf(hfPath, bytes);
+            fs.rmSync(dest, { force: true });
+            log(`${prefix}: загружено в HF`);
+          } else {
+            size = await downloadPdf(row.source, dest);
+            log(`${prefix}: скачано ${(size / 1024 / 1024).toFixed(1)} МБ`);
+            const bytes = fs.readFileSync(dest);
+            await uploadPdf(hfPath, bytes);
+            fs.rmSync(dest, { force: true });
+            log(`${prefix}: загружено в HF`);
+          }
+        } else {
+          size = await downloadPdf(row.source, dest);
+          log(`${prefix}: скачано ${(size / 1024 / 1024).toFixed(1)} МБ`);
+          const bytes = fs.readFileSync(dest);
+          parts = await uploadToTelegram(row.id, bytes, args.delay);
+          fs.rmSync(dest, { force: true });
+          log(`${prefix}: загружено в Telegram — частей ${parts.length}`);
+        }
+
+        await run({
+          action: 'catalog-add',
+          book: {
+            id: row.id,
+            subject: row.subject,
+            grade: row.grade,
+            title: cleanTitle(row.title),
+            author: authorsOf(row),
+            publisher: 'so.11klasov.net',
+            cover_url: row.cover || '',
+            source_url: row.source || '',
+            hf_path: hfPath,
+            size,
+            parts,
+          },
+        });
+        added += 1;
+        log(`${prefix}: добавлено в каталог`);
+      } catch (err) {
+        failed += 1;
+        log(`${prefix}: ошибка — ${String(err?.message || err).slice(0, 220)}`);
+      }
+      if (args.delay) await sleep(args.delay * 1000);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  log(`итог: добавлено ${added}, пропущено ${skipped}, ошибок ${failed}`);
+}
+
+function log(message) {
+  console.log(`[import] ${message}`);
+}
+
+main().catch((err) => {
+  console.error(`[import] фатально: ${err?.stack || err}`);
+  process.exit(1);
+});

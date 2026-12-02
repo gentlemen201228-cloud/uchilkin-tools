@@ -1,0 +1,98 @@
+name: Catalog import
+
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: 'Конкретные id через запятую'
+        required: false
+        default: ''
+      grade:
+        description: 'Класс (1–11, пусто — все)'
+        required: false
+        default: ''
+      subject:
+        description: 'Предмет (пусто — все)'
+        required: false
+        default: ''
+      limit:
+        description: 'Сколько книг за запуск (0 — все под фильтром)'
+        required: false
+        default: '0'
+      delay:
+        description: 'Пауза между книгами, секунд'
+        required: false
+        default: '2'
+      index:
+        description: 'Сразу разметить импортированное (true/false)'
+        required: false
+        default: 'false'
+      force:
+        description: 'Перекачать уже добавленные (true/false)'
+        required: false
+        default: 'false'
+      from:
+        description: 'Источник: source или telegram'
+        required: false
+        default: 'source'
+
+concurrency:
+  group: catalog-import
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Импорт в хранилище и каталог
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
+          STORAGE: hf
+          IDS: ${{ inputs.ids }}
+          GRADE: ${{ inputs.grade }}
+          SUBJECT: ${{ inputs.subject }}
+          LIMIT: ${{ inputs.limit }}
+          DELAY: ${{ inputs.delay }}
+          FORCE: ${{ inputs.force }}
+          FROM: ${{ inputs.from }}
+        run: |
+          args=(--via "$STORAGE")
+          if [ -n "$IDS" ]; then args+=(--ids "$IDS"); fi
+          if [ -n "$GRADE" ]; then args+=(--grade "$GRADE"); fi
+          if [ -n "$SUBJECT" ]; then args+=(--subject "$SUBJECT"); fi
+          if [ -n "$LIMIT" ]; then args+=(--limit "$LIMIT"); fi
+          if [ -n "$DELAY" ]; then args+=(--delay "$DELAY"); fi
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
+          node tools/catalog-import/index.mjs "${args[@]}"
+
+      - name: Poppler и OCR
+        if: ${{ inputs.index != 'false' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-rus
+
+      - name: Разметка импортированного
+        if: ${{ inputs.index != 'false' }}
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          MAX_BOOKS: '50'
+          MAX_MINUTES: '300'
+        run: node tools/textbook-worker/index.mjs
