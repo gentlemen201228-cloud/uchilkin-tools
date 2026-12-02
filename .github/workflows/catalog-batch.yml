@@ -1,20 +1,25 @@
 name: Catalog batch
 
-# Импорт пачками по нескольким книгам на отдельной машине.
-# 11klasov режет скорость после ~6 книг с одного IP, поэтому каждая задача
-# берёт маленький кусок и уходит: следующая приходит с новым адресом.
-# Уже загруженные книги пропускаются (проверка каталога перед скачиванием).
+# Импорт пачками: каждая задача берёт несколько книг и уходит.
+# 11klasov ограничивает скачивание с одного адреса (примерно 5–6 книг),
+# поэтому маленькие задачи с разных машин работают лучше одной длинной.
+# Список книг для задач строится по факту: чего ещё нет в датасете.
+#
+# Расписание каждые 30 минут: каждая волна добирает недостающее и сама
+# останавливается, когда загружать больше нечего.
 on:
+  schedule:
+    - cron: '*/30 * * * *'
   workflow_dispatch:
     inputs:
       chunk_size:
         description: 'Книг на одну задачу'
         required: false
-        default: '5'
+        default: '3'
       max_parallel:
         description: 'Сколько задач одновременно'
         required: false
-        default: '10'
+        default: '20'
       grade:
         description: 'Класс (1–11, пусто — все)'
         required: false
@@ -26,7 +31,7 @@ on:
       delay:
         description: 'Пауза между книгами, секунд'
         required: false
-        default: '0'
+        default: '2'
       from:
         description: 'Откуда брать PDF: source или telegram'
         required: false
@@ -53,34 +58,66 @@ jobs:
 
       - id: plan
         env:
-          CHUNK: ${{ inputs.chunk_size }}
-          GRADE: ${{ inputs.grade }}
-          SUBJECT: ${{ inputs.subject }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+          CHUNK: ${{ inputs.chunk_size || '3' }}
+          GRADE: ${{ inputs.grade || '' }}
+          SUBJECT: ${{ inputs.subject || '' }}
         run: |
           node - <<'JS'
           const fs = require('fs');
-          const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
-          const chunk = Math.max(1, Number(process.env.CHUNK) || 5);
-          const grade = Number(process.env.GRADE) || 0;
-          const subject = String(process.env.SUBJECT || '').trim();
-          const list = all.filter((b) => (!grade || Number(b.grade) === grade) && (!subject || b.subject === subject));
-          const chunks = [];
-          for (let i = 0; i < list.length; i += chunk) chunks.push(i);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `chunks=${JSON.stringify(chunks)}\n`);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `total=${list.length}\n`);
-          console.log(`книг: ${list.length}, задач: ${chunks.length} по ${chunk}`);
+          const repo = process.env.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog';
+          const token = process.env.HF_TOKEN || '';
+
+          async function listHave() {
+            const have = new Set();
+            let url = `https://huggingface.co/api/datasets/${repo}/tree/main/catalog?recursive=false&limit=1000`;
+            while (url) {
+              const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+              if (!res.ok) break;
+              const page = await res.json();
+              if (!Array.isArray(page)) break;
+              for (const f of page) {
+                if (f.path.endsWith('.pdf')) have.add(f.path.split('/').pop().replace(/\.pdf$/, ''));
+              }
+              const m = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') || '');
+              url = m ? m[1] : '';
+            }
+            return have;
+          }
+
+          (async () => {
+            const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+            const have = await listHave();
+            const chunk = Math.max(1, Number(process.env.CHUNK) || 3);
+            const grade = Number(process.env.GRADE) || 0;
+            const subject = String(process.env.SUBJECT || '').trim();
+            const missing = all.filter(
+              (b) =>
+                !have.has(b.id) &&
+                (!grade || Number(b.grade) === grade) &&
+                (!subject || b.subject === subject),
+            );
+            const chunks = [];
+            for (let i = 0; i < missing.length; i += chunk) {
+              chunks.push(missing.slice(i, i + chunk).map((b) => b.id).join(','));
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `chunks=${JSON.stringify(chunks)}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `total=${missing.length}\n`);
+            console.log(`в HF: ${have.size}, не хватает: ${missing.length}, задач: ${chunks.length} по ${chunk}`);
+          })();
           JS
 
   import:
     needs: plan
     if: needs.plan.outputs.total != '0'
     strategy:
-      max-parallel: ${{ fromJson(inputs.max_parallel) }}
+      max-parallel: ${{ fromJson(inputs.max_parallel || '20') }}
       fail-fast: false
       matrix:
-        offset: ${{ fromJson(needs.plan.outputs.chunks) }}
+        ids: ${{ fromJson(needs.plan.outputs.chunks) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,15 +140,10 @@ jobs:
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
-          GRADE: ${{ inputs.grade }}
-          SUBJECT: ${{ inputs.subject }}
-          DELAY: ${{ inputs.delay }}
-          FROM: ${{ inputs.from }}
-          OFFSET: ${{ matrix.offset }}
-          CHUNK: ${{ inputs.chunk_size }}
+          IDS: ${{ matrix.ids }}
+          DELAY: ${{ inputs.delay || '2' }}
+          FROM: ${{ inputs.from || 'source' }}
         run: |
-          args=(--via hf --offset "$OFFSET" --limit "$CHUNK" --delay "$DELAY")
-          if [ -n "$GRADE" ]; then args+=(--grade "$GRADE"); fi
-          if [ -n "$SUBJECT" ]; then args+=(--subject "$SUBJECT"); fi
+          args=(--via hf --ids "$IDS" --delay "$DELAY")
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
           node tools/catalog-import/index.mjs "${args[@]}"
