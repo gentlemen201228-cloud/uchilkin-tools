@@ -50,10 +50,6 @@ permissions:
   contents: read
   actions: write
 
-concurrency:
-  group: catalog-batch
-  cancel-in-progress: false
-
 jobs:
   plan:
     runs-on: ubuntu-latest
