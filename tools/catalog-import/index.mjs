@@ -57,6 +57,7 @@ function parseArgs(argv) {
     grade: 0,
     subject: '',
     limit: 0,
+    offset: 0,
     ids: [],
     dryRun: false,
     force: false,
@@ -70,6 +71,7 @@ function parseArgs(argv) {
     if (arg === '--grade') out.grade = Number(next()) || 0;
     else if (arg === '--subject') out.subject = next();
     else if (arg === '--limit') out.limit = Math.max(0, Number(next()) || 0);
+    else if (arg === '--offset') out.offset = Math.max(0, Number(next()) || 0);
     else if (arg === '--ids') out.ids = next().split(',').map((id) => id.trim()).filter(Boolean);
     else if (arg === '--delay') out.delay = Math.max(0, Number(next()) || 0);
     else if (arg === '--via') out.via = next();
@@ -220,12 +222,23 @@ async function hfExists(hfPath) {
 
 async function uploadPdf(hfPath, bytes, contentType = 'application/pdf') {
   // Официальный клиент сам выбирает LFS для больших файлов.
+  // Параллельные задачи пишут в один датасет: при конфликте коммита повторяем.
   const { uploadFile } = await import('@huggingface/hub');
-  await uploadFile({
-    repo: { name: HF_REPO, type: 'dataset' },
-    credentials: { accessToken: HF_TOKEN },
-    file: { path: hfPath, content: new Blob([bytes], { type: contentType }) },
-  });
+  let lastError = null;
+  for (let attempt = 1; attempt <= 6; attempt += 1) {
+    try {
+      await uploadFile({
+        repo: { name: HF_REPO, type: 'dataset' },
+        credentials: { accessToken: HF_TOKEN },
+        file: { path: hfPath, content: new Blob([bytes], { type: contentType }) },
+      });
+      return;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 6) await sleep(2000 * attempt + Math.random() * 1500);
+    }
+  }
+  throw lastError || new Error('загрузка в HF не удалась');
 }
 
 /* -------------------------------- Telegram -------------------------------- */
@@ -339,6 +352,7 @@ async function main() {
     return true;
   });
   if (args.limit) list = list.slice(0, args.limit);
+  if (args.offset) list = list.slice(args.offset, args.offset + (args.limit || list.length));
 
   log(`модулей в сборке: ${Object.keys(SOURCES).length}`);
   log(`хранилище: ${via}`);

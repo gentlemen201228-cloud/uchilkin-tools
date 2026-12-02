@@ -1,0 +1,114 @@
+name: Catalog batch
+
+# Импорт пачками по нескольким книгам на отдельной машине.
+# 11klasov режет скорость после ~6 книг с одного IP, поэтому каждая задача
+# берёт маленький кусок и уходит: следующая приходит с новым адресом.
+# Уже загруженные книги пропускаются (проверка каталога перед скачиванием).
+on:
+  workflow_dispatch:
+    inputs:
+      chunk_size:
+        description: 'Книг на одну задачу'
+        required: false
+        default: '5'
+      max_parallel:
+        description: 'Сколько задач одновременно'
+        required: false
+        default: '10'
+      grade:
+        description: 'Класс (1–11, пусто — все)'
+        required: false
+        default: ''
+      subject:
+        description: 'Предмет (пусто — все)'
+        required: false
+        default: ''
+      delay:
+        description: 'Пауза между книгами, секунд'
+        required: false
+        default: '0'
+      from:
+        description: 'Откуда брать PDF: source или telegram'
+        required: false
+        default: 'source'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      chunks: ${{ steps.plan.outputs.chunks }}
+      total: ${{ steps.plan.outputs.total }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - id: plan
+        env:
+          CHUNK: ${{ inputs.chunk_size }}
+          GRADE: ${{ inputs.grade }}
+          SUBJECT: ${{ inputs.subject }}
+        run: |
+          node - <<'JS'
+          const fs = require('fs');
+          const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+          const chunk = Math.max(1, Number(process.env.CHUNK) || 5);
+          const grade = Number(process.env.GRADE) || 0;
+          const subject = String(process.env.SUBJECT || '').trim();
+          const list = all.filter((b) => (!grade || Number(b.grade) === grade) && (!subject || b.subject === subject));
+          const chunks = [];
+          for (let i = 0; i < list.length; i += chunk) chunks.push(i);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `chunks=${JSON.stringify(chunks)}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `total=${list.length}\n`);
+          console.log(`книг: ${list.length}, задач: ${chunks.length} по ${chunk}`);
+          JS
+
+  import:
+    needs: plan
+    if: needs.plan.outputs.total != '0'
+    strategy:
+      max-parallel: ${{ fromJson(inputs.max_parallel) }}
+      fail-fast: false
+      matrix:
+        offset: ${{ fromJson(needs.plan.outputs.chunks) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Зависимости
+        run: npm install --no-audit --no-fund
+
+      - name: Импорт пачки
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_STORAGE_CHAT_ID: ${{ secrets.TG_STORAGE_CHAT_ID }}
+          GRADE: ${{ inputs.grade }}
+          SUBJECT: ${{ inputs.subject }}
+          DELAY: ${{ inputs.delay }}
+          FROM: ${{ inputs.from }}
+          OFFSET: ${{ matrix.offset }}
+          CHUNK: ${{ inputs.chunk_size }}
+        run: |
+          args=(--via hf --offset "$OFFSET" --limit "$CHUNK" --delay "$DELAY")
+          if [ -n "$GRADE" ]; then args+=(--grade "$GRADE"); fi
+          if [ -n "$SUBJECT" ]; then args+=(--subject "$SUBJECT"); fi
+          if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
+          node tools/catalog-import/index.mjs "${args[@]}"
