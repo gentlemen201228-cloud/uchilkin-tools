@@ -28,6 +28,10 @@ on:
         description: 'Предмет (пусто — все)'
         required: false
         default: ''
+      max_jobs:
+        description: 'Сколько задач за волну (не больше 250)'
+        required: false
+        default: '250'
       delay:
         description: 'Пауза между книгами, секунд'
         required: false
@@ -61,6 +65,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           CHUNK: ${{ inputs.chunk_size || '3' }}
+          MAX_JOBS: ${{ inputs.max_jobs || '250' }}
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
@@ -98,8 +103,9 @@ jobs:
                 (!grade || Number(b.grade) === grade) &&
                 (!subject || b.subject === subject),
             );
+            const maxJobs = Math.max(1, Math.min(250, Number(process.env.MAX_JOBS) || 250));
             const chunks = [];
-            for (let i = 0; i < missing.length; i += chunk) {
+            for (let i = 0; i < missing.length && chunks.length < maxJobs; i += chunk) {
               chunks.push(missing.slice(i, i + chunk).map((b) => b.id).join(','));
             }
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `chunks=${JSON.stringify(chunks)}\n`);
