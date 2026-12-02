@@ -121,29 +121,59 @@ const SOURCES = buildSources('endpoints/jobs');
 const SYSTEM_CTX = { initData: { user: { id: 0 } } };
 
 async function run(args) {
-  const res = await fetch(`${CLOUD}/${APP_ID}/manage/run`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${TOKEN}`,
-      'Content-Type': 'application/json',
-      'User-Agent': 'uchilkin-catalog-import',
-    },
-    body: JSON.stringify({ module: 'endpoints/jobs', sources: SOURCES, args, ctx: SYSTEM_CTX }),
-  });
-  const text = await res.text();
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error(`/run ${args?.action}: HTTP ${res.status}, не JSON`);
+  // Управляющий API tgcloud ограничивает частоту. Пакетный импорт лезет в него
+  // из десятков задач сразу, поэтому 429 здесь — обычное дело, а не сбой.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    let res;
+    try {
+      res = await fetch(`${CLOUD}/${APP_ID}/manage/run`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'uchilkin-catalog-import',
+        },
+        body: JSON.stringify({ module: 'endpoints/jobs', sources: SOURCES, args, ctx: SYSTEM_CTX }),
+      });
+    } catch (err) {
+      if (attempt < 7) {
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      if (attempt < 7) {
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      throw new Error(`/run ${args?.action}: HTTP ${res.status}, не JSON`);
+    }
+
+    if (!res.ok || data?.ok === false) {
+      const message = String(data?.description || `HTTP ${res.status}`);
+      const retryAfter = /retry after (\d+)/i.exec(message);
+      if (retryAfter && attempt < 7) {
+        await sleep((Number(retryAfter[1]) + 1) * 1000);
+        continue;
+      }
+      if (attempt < 7 && (res.status === 429 || res.status >= 500)) {
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      throw new Error(
+        `/run ${args?.action}: ${message}` +
+          (data?.parameters?.code ? ` (${data.parameters.code})` : ''),
+      );
+    }
+    return data.result?.result ?? data.result;
   }
-  if (!res.ok || data?.ok === false) {
-    throw new Error(
-      `/run ${args?.action}: ${data?.description || `HTTP ${res.status}`}` +
-        (data?.parameters?.code ? ` (${data.parameters.code})` : ''),
-    );
-  }
-  return data.result?.result ?? data.result;
+  throw new Error(`/run ${args?.action}: не удалось после повторов`);
 }
 
 /* --------------------------------- PDF --------------------------------- */
