@@ -75,6 +75,8 @@ function parseArgs(argv) {
     delay: 1.5,
     via: VIA,
     from: '',
+    batch: false,
+    maxBytes: 36 * 1024 * 1024,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -87,6 +89,8 @@ function parseArgs(argv) {
     else if (arg === '--delay') out.delay = Math.max(0, Number(next()) || 0);
     else if (arg === '--via') out.via = next();
     else if (arg === '--from') out.from = next().toLowerCase();
+    else if (arg === '--max-bytes') out.maxBytes = Math.max(1, Number(next()) || out.maxBytes);
+    else if (arg === '--batch') out.batch = true;
     else if (arg === '--dry-run') out.dryRun = true;
     else if (arg === '--force') out.force = true;
   }
@@ -348,6 +352,32 @@ async function uploadPdf(hfPath, bytes, contentType = 'application/pdf') {
   throw lastError || new Error('загрузка в HF не удалась');
 }
 
+/* Несколько PDF одним коммитом: лимит HF — 128 коммитов в час,
+   поэтому пачка книг должна уходить вместе, а не по одной. */
+async function uploadPdfs(entries) {
+  const { commit } = await import('@huggingface/hub');
+  let lastError = null;
+  for (let attempt = 1; attempt <= 6; attempt += 1) {
+    try {
+      await commit({
+        repo: { name: HF_REPO, type: 'dataset' },
+        credentials: { accessToken: HF_TOKEN },
+        title: `Каталог: ${entries.length} книг`,
+        operations: entries.map(({ hfPath, bytes }) => ({
+          operation: 'addOrUpdate',
+          path: hfPath,
+          content: new Blob([bytes], { type: 'application/pdf' }),
+        })),
+      });
+      return;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 6) await sleep(3000 * attempt + Math.random() * 2000);
+    }
+  }
+  throw lastError || new Error('пакетная загрузка в HF не удалась');
+}
+
 /* -------------------------------- Telegram -------------------------------- */
 
 /** Собрать PDF из частей, которые уже лежат в Telegram у книги каталога. */
@@ -432,14 +462,111 @@ function authorsOf(row) {
   return '';
 }
 
+/* Пакетный импорт: книги качаются подряд с одного адреса (пока не упрёмся
+   в лимит источника ~38 МБ), затем уходят в датасет одним коммитом.
+   Так тратится меньше коммитов HF, а волна успевает больше. */
+async function runBatch({ list, hfHave, args, tmpDir, budget, startedAt }) {
+  const stats = { added: 0, skipped: 0, failed: 0, stoppedByBudget: false };
+  if (args.force) throw new Error('--batch не сочетается с --force');
+  const maxBytes = Math.max(5 * 1024 * 1024, Number(args.maxBytes) || 36 * 1024 * 1024);
+  const maxBooks = args.limit || list.length;
+  const picked = [];
+  let totalBytes = 0;
+
+  for (const [index, row] of list.entries()) {
+    if (budget && (Date.now() - startedAt) / 60_000 >= budget) {
+      stats.stoppedByBudget = true;
+      log(`бюджет ${budget} мин исчерпан — остальные книги в следующем запуске`);
+      break;
+    }
+    if (picked.length >= maxBooks) break;
+    if (hfHave.has(row.id)) {
+      stats.skipped += 1;
+      continue;
+    }
+    const prefix = `[${index + 1}/${list.length}] ${row.id}`;
+    try {
+      const status = await run({ action: 'catalog-status', catalog_id: row.id });
+      if (status?.exists) {
+        stats.skipped += 1;
+        log(`${prefix}: уже в каталоге (${status.index_state || 'без индекса'})`);
+        continue;
+      }
+      const dest = path.join(tmpDir, `${row.id}.pdf`);
+      const size = await downloadPdf(row.source, dest, args.from);
+      picked.push({ row, dest, size });
+      totalBytes += size;
+      log(
+        `${prefix}: скачано ${(size / 1024 / 1024).toFixed(1)} МБ, ` +
+          `в пачке ${(totalBytes / 1024 / 1024).toFixed(1)} МБ`,
+      );
+    } catch (err) {
+      stats.failed += 1;
+      log(`${prefix}: ошибка — ${String(err?.message || err).slice(0, 220)}`);
+    }
+    if (totalBytes >= maxBytes) {
+      log(`лимит источника ${(maxBytes / 1024 / 1024).toFixed(0)} МБ — остальное в следующей волне`);
+      break;
+    }
+    if (args.delay) await sleep(args.delay * 1000);
+  }
+
+  if (!picked.length) return stats;
+
+  const entries = picked.map(({ row, dest }) => ({
+    row,
+    hfPath: `catalog/${row.id}.pdf`,
+    bytes: fs.readFileSync(dest),
+  }));
+  try {
+    await uploadPdfs(entries);
+  } catch (err) {
+    stats.failed += entries.length;
+    log(`пакет: загрузка в HF не удалась — ${String(err?.message || err).slice(0, 220)}`);
+    return stats;
+  }
+  for (const { row } of entries) fs.rmSync(path.join(tmpDir, `${row.id}.pdf`), { force: true });
+  log(`пакет: загружено в HF ${entries.length} книг`);
+
+  for (const entry of entries) {
+    const { row } = entry;
+    try {
+      await run({
+        action: 'catalog-add',
+        book: {
+          id: row.id,
+          subject: row.subject,
+          grade: row.grade,
+          title: cleanTitle(row.title),
+          author: authorsOf(row),
+          publisher: 'so.11klasov.net',
+          cover_url: row.cover || '',
+          source_url: row.source || '',
+          hf_path: entry.hfPath,
+          size: entry.bytes.length,
+          parts: [],
+        },
+      });
+      stats.added += 1;
+      log(`[${row.id}]: добавлено в каталог`);
+    } catch (err) {
+      stats.failed += 1;
+      log(`[${row.id}]: ошибка каталога — ${String(err?.message || err).slice(0, 220)}`);
+    }
+    if (args.delay) await sleep(args.delay * 1000);
+  }
+  return stats;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const via = String(args.via || 'hf').toLowerCase();
   if (!['hf', 'telegram'].includes(via)) throw new Error(`неизвестное хранилище: ${via}`);
-  if (args.from && !['telegram', 'worker'].includes(args.from)) {
+  if (args.from && !['telegram', 'worker', 'source'].includes(args.from)) {
     throw new Error(`неизвестный источник: ${args.from}`);
   }
   if (args.from === 'worker' && !PROXY_KEY) throw new Error('нет CATALOG_PROXY_KEY');
+  if (args.batch && via !== 'hf') throw new Error('--batch имеет смысл только с --via hf');
   if (args.from === 'telegram' && via !== 'hf') {
     throw new Error('--from telegram имеет смысл только вместе с --via hf');
   }
@@ -483,6 +610,13 @@ async function main() {
   let skipped = 0;
   let failed = 0;
   try {
+    if (args.batch) {
+      const result = await runBatch({ list, hfHave, args, tmpDir, budget, startedAt });
+      added = result.added;
+      skipped = result.skipped;
+      failed = result.failed;
+      stoppedByBudget = result.stoppedByBudget;
+    } else
     for (const [index, row] of list.entries()) {
       const prefix = `[${index + 1}/${list.length}] ${row.id}`;
       if (budget && (Date.now() - startedAt) / 60_000 >= budget) {

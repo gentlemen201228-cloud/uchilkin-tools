@@ -1,6 +1,6 @@
 name: Catalog covers
 
-# Обложки всех учебников: скачивает через Worker, сжимает в JPEG и кладёт
+# Обложки всех учебников: скачивает напрямую с источника, сжимает в JPEG и кладёт
 # в приватный HF (catalog/covers/<id>.jpg). Бот и сайт берут их по id.
 on:
   workflow_dispatch:
@@ -17,6 +17,10 @@ on:
         description: 'Перезаписать уже загруженные (true/false)'
         required: false
         default: 'false'
+      from:
+        description: 'Откуда брать обложки: source или worker'
+        required: false
+        default: 'source'
 
 concurrency:
   group: catalog-covers
@@ -50,4 +54,5 @@ jobs:
           LIMIT: ${{ inputs.limit || '0' }}
           IDS: ${{ inputs.ids || '' }}
           FORCE: ${{ inputs.force || 'false' }}
+          FROM: ${{ inputs.from || 'source' }}
         run: node tools/catalog-covers/index.mjs

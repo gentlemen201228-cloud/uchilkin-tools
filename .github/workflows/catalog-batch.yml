@@ -17,11 +17,11 @@ on:
       chunk_size:
         description: 'Книг на одну задачу'
         required: false
-        default: '3'
+        default: '2'
       jobs:
         description: 'Задач за волну (ограничивает коммиты HF в час)'
         required: false
-        default: '20'
+        default: '120'
       max_parallel:
         description: 'Сколько задач одновременно'
         required: false
@@ -39,9 +39,9 @@ on:
         required: false
         default: '2'
       from:
-        description: 'Откуда брать PDF: worker, source или telegram'
+        description: 'Откуда брать PDF: source, worker или telegram'
         required: false
-        default: 'worker'
+        default: 'source'
       generation:
         description: 'Номер волны в цепочке (служебное)'
         required: false
@@ -49,7 +49,7 @@ on:
       pause:
         description: 'Пауза перед следующей волной, секунд (служебное)'
         required: false
-        default: '600'
+        default: '3600'
 
 permissions:
   contents: read
@@ -165,7 +165,7 @@ jobs:
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
         run: |
-          args=(--via hf --ids "$IDS" --delay "$DELAY")
+          args=(--via hf --ids "$IDS" --batch --max-bytes 36000000 --delay "$DELAY")
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
           node tools/catalog-import/index.mjs "${args[@]}"
 

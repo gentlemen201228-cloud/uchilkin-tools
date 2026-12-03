@@ -20,6 +20,9 @@ const WORKER = String(process.env.CATALOG_WORKER || 'https://catalog.uchilkin.on
   .trim()
   .replace(/\/+$/, '');
 const PROXY_KEY = String(process.env.CATALOG_PROXY_KEY || '').trim();
+const FROM = String(process.env.FROM || 'source').trim().toLowerCase();
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const MANIFEST = String(
   process.env.MANIFEST || path.resolve('tools/catalog-import/manifest.json'),
 ).trim();
@@ -44,7 +47,19 @@ function viaWorker(url) {
 }
 
 async function fetchBytes(url) {
-  const res = await fetch(viaWorker(url), { signal: AbortSignal.timeout(90_000) });
+  const worker = FROM === 'worker';
+  const res = await fetch(worker ? viaWorker(url) : url, {
+    signal: AbortSignal.timeout(90_000),
+    headers: worker
+      ? {}
+      : {
+          Referer: 'https://so.11klasov.net/',
+          'User-Agent': UA,
+          Accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
+          'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
+        },
+    redirect: 'follow',
+  });
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status}`);
     err.status = res.status;
@@ -177,7 +192,7 @@ async function uploadBatch(files) {
 
 async function main() {
   if (!HF_TOKEN) throw new Error('нет HF_TOKEN');
-  if (!PROXY_KEY) throw new Error('нет CATALOG_PROXY_KEY');
+  if (FROM === 'worker' && !PROXY_KEY) throw new Error('нет CATALOG_PROXY_KEY');
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
   const already = FORCE ? new Set() : await listUploaded();
