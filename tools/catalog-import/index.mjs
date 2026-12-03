@@ -210,7 +210,7 @@ async function downloadPdf(url, dest, from = '') {
       if (type.includes('text/html')) {
         // Иногда в манифесте лежит страница книги, а не файл: ищем прямую ссылку.
         const html = await res.text();
-        const found = html.match(/\/download\/\d+\/[^"'\s]+\.pdf/i);
+        const found = html.match(/\/download\/\d+\/[^"'\s]+?pdf/i);
         if (found) {
           target = wrap(new URL(found[0].replace(/&amp;/g, '&'), SOURCE_REFERER).href);
           throw new Error('страница книги — повтор по прямой ссылке');
