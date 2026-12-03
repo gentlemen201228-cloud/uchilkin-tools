@@ -566,6 +566,7 @@ async function runBatch({ list, hfHave, args, tmpDir, budget, startedAt }) {
 async function syncCatalog(args) {
   const all = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
   const sizes = new Map();
+  const indexedIds = new Set();
   let url = `https://huggingface.co/api/datasets/${HF_REPO}/tree/main/catalog?recursive=false&limit=1000`;
   while (url) {
     const res = await fetch(url, { headers: HF_TOKEN ? { Authorization: `Bearer ${HF_TOKEN}` } : {} });
@@ -573,14 +574,18 @@ async function syncCatalog(args) {
     const page = await res.json();
     if (!Array.isArray(page)) break;
     for (const file of page) {
-      if (!file.path.endsWith('.pdf')) continue;
-      const id = file.path.split('/').pop().replace(/\.pdf$/, '');
-      sizes.set(id, Number(file.size || file.lfs?.size || 0));
+      const name = file.path.split('/').pop();
+      if (name.endsWith('.json')) {
+        indexedIds.add(name.replace(/\.json$/, ''));
+        continue;
+      }
+      if (!name.endsWith('.pdf')) continue;
+      sizes.set(name.replace(/\.pdf$/, ''), Number(file.size || file.lfs?.size || 0));
     }
     const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') || '');
     url = next ? next[1] : '';
   }
-  log(`в HF: ${sizes.size}`);
+  log(`в HF: ${sizes.size}, размечено: ${indexedIds.size}`);
 
   const books = all
     .filter((row) => sizes.has(row.id))
@@ -595,6 +600,7 @@ async function syncCatalog(args) {
       source_url: row.source || '',
       hf_path: `catalog/${row.id}.pdf`,
       size: sizes.get(row.id) || 0,
+      indexed: indexedIds.has(row.id),
       parts: [],
     }));
 

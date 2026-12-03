@@ -232,6 +232,10 @@ export async function addCatalogBook(input) {
   const sourceUrl = String(input?.source_url || '').trim().slice(0, 500);
   const size = Math.max(0, Number(input?.size) || 0);
   const pageCount = Math.max(0, Number(input?.page_count) || 0);
+  // Разметку делает массовый воркер прямо в HF, а не этот сервис. Поэтому
+  // синхронизация каталога сообщает, есть ли уже catalog/<id>.json, и карточка
+  // сразу считается готовой, а не «размечается» вечно.
+  const indexed = Boolean(input?.indexed);
 
   const existing = await db.select().from(catalogBooks).where(eq(catalogBooks.id, id)).get();
   if (existing) {
@@ -262,6 +266,7 @@ export async function addCatalogBook(input) {
           year,
           size,
           storagePath: hfPath,
+          ...(indexed ? { indexState: 'ready', indexError: null } : {}),
           ...(savedParts
             ? { pageCount, indexState: 'scanning', indexCursor: 0, textPages: 0, indexError: null }
             : {}),
@@ -289,7 +294,7 @@ export async function addCatalogBook(input) {
       sha256: '',
       textPages: 0,
       paragraphs: '[]',
-      indexState: 'scanning',
+      indexState: indexed ? 'ready' : 'scanning',
       indexError: null,
       indexCursor: 0,
       storagePath: hfPath,
