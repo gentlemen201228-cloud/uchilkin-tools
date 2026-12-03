@@ -246,7 +246,7 @@ jobs:
             -R "$GITHUB_REPOSITORY" \
             -f chunk_size="$CHUNK" \
             -f max_parallel="$PARALLEL" \
-            -f jobs="$JOBS" \
+            -f jobs=60 \
             -f delay="$DELAY" \
             -f from="$FROM" \
             -f grade="$GRADE" \
