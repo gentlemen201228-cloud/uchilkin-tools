@@ -31,7 +31,11 @@ on:
       ocr_jobs:
         description: 'Потоков OCR на задачу'
         required: false
-        default: '3'
+        default: '4'
+      ocr_max_px:
+        description: 'Длинная сторона страницы для OCR, пикселей'
+        required: false
+        default: '2300'
 
 concurrency:
   group: catalog-index
@@ -136,7 +140,8 @@ jobs:
           CATALOG_BASE: ${{ vars.CATALOG_BASE || 'https://catalog.uchilkin.online' }}
           IDS: ${{ matrix.ids }}
           MAX_MINUTES: ${{ inputs.max_minutes || '300' }}
-          OCR_JOBS: ${{ inputs.ocr_jobs || '3' }}
+          OCR_JOBS: ${{ inputs.ocr_jobs || '4' }}
+          OCR_MAX_PX: ${{ inputs.ocr_max_px || '2300' }}
           VISION: ${{ inputs.vision || '0' }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_BASE: ${{ vars.LLM_BASE || 'https://api.reformboss.com/v1' }}

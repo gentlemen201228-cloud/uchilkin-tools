@@ -36,7 +36,9 @@ const IDS = String(process.env.IDS || '')
 
 const MAX_MINUTES = clampInt(process.env.MAX_MINUTES, 320, 5, 350);
 const TEXT_MIN_CHARS = clampInt(process.env.TEXT_MIN_CHARS, 20, 5, 200);
-const OCR_DPI = clampInt(process.env.OCR_DPI, 250, 150, 400);
+/** Длинная сторона страницы в пикселях. -scale-to надёжнее DPI: у сканов
+    бывает огромная страница, и рендер в 300 DPI даёт сотни мегапикселей. */
+const OCR_MAX_PX = clampInt(process.env.OCR_MAX_PX, 2300, 1000, 3200);
 const OCR_JOBS = clampInt(process.env.OCR_JOBS, 3, 1, 8);
 const BOOK_MAX_OCR_PAGES = clampInt(process.env.BOOK_MAX_OCR_PAGES, 900, 10, 5000);
 const VISION = String(process.env.VISION || '0') === '1';
@@ -125,7 +127,7 @@ async function downloadPdf(id, dir) {
 
 function pdfPages(pdfPath) {
   try {
-    const info = execFileSync('pdfinfo', [pdfPath], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    const info = execFileSync('pdfinfo', [pdfPath], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 60_000 });
     const match = /^Pages:\s+(\d+)/m.exec(info);
     return match ? Number(match[1]) : 0;
   } catch {
@@ -138,6 +140,7 @@ function extractTextPages(pdfPath, total) {
     const raw = execFileSync('pdftotext', ['-layout', '-enc', 'UTF-8', pdfPath, '-'], {
       encoding: 'utf8',
       maxBuffer: 512 * 1024 * 1024,
+      timeout: 5 * 60_000,
     });
     const pages = raw.split('\f');
     const out = new Array(total).fill('');
@@ -159,13 +162,14 @@ function commandExists(name) {
   }
 }
 
-async function ocrPage(pdfPath, page, dir, dpi) {
+async function ocrPage(pdfPath, page, dir, maxPx) {
   const prefix = path.join(dir, `ocr${page}`);
   try {
+    // -scale-to ограничивает длинную сторону: рендер не растёт от размеров страницы.
     await execFileAsync(
       'pdftoppm',
-      ['-gray', '-png', '-r', String(dpi), '-f', String(page), '-l', String(page), '-singlefile', pdfPath, prefix],
-      { maxBuffer: 32 * 1024 * 1024 },
+      ['-gray', '-png', '-scale-to', String(maxPx), '-f', String(page), '-l', String(page), '-singlefile', pdfPath, prefix],
+      { maxBuffer: 32 * 1024 * 1024, timeout: 120_000 },
     );
   } catch {
     return '';
@@ -176,6 +180,7 @@ async function ocrPage(pdfPath, page, dir, dpi) {
     const { stdout } = await execFileAsync('tesseract', [file, 'stdout', '-l', 'rus+eng', '--psm', '3'], {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
+      timeout: 120_000,
     });
     return stdout.replace(/\u0000/g, '').replace(/\r\n?/g, '\n');
   } catch {
@@ -375,6 +380,7 @@ async function indexBook(id) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uchilkin-idx-'));
   try {
     const started = Date.now();
+    log(`${id}: скачиваю PDF`);
     const pdfPath = await downloadPdf(id, dir);
     const total = pdfPages(pdfPath);
     if (!total) throw new Error('не удалось определить число страниц');
@@ -386,12 +392,15 @@ async function indexBook(id) {
       if ((texts[page - 1] || '').trim().length >= TEXT_MIN_CHARS) textPages += 1;
       else empty.push(page);
     }
-    log(`${id}: ${total} стр., текстовый слой ${textPages}, скан ${empty.length}`);
+    log(
+      `${id}: ${total} стр., текстовый слой ${textPages}, скан ${empty.length}, ` +
+        `скачано за ${Math.round((Date.now() - started) / 1000)} с`,
+    );
 
-    // Сканы: OCR. Большим книгам чуть снижаем DPI, чтобы уложиться в бюджет.
+    // Сканы: OCR. Большим книгам чуть уменьшаем страницу, чтобы уложиться в бюджет.
     let scanned = 0;
     if (empty.length && commandExists('tesseract')) {
-      const dpi = total > 450 ? Math.min(OCR_DPI, 200) : OCR_DPI;
+      const maxPx = total > 450 ? Math.min(OCR_MAX_PX, 1800) : OCR_MAX_PX;
       const todo = empty.slice(0, BOOK_MAX_OCR_PAGES);
       let cursor = 0;
       let done = 0;
@@ -400,7 +409,7 @@ async function indexBook(id) {
           const i = cursor++;
           if (i >= todo.length) return;
           const page = todo[i];
-          const content = await ocrPage(pdfPath, page, dir, dpi);
+          const content = await ocrPage(pdfPath, page, dir, maxPx);
           if (content.trim().length >= TEXT_MIN_CHARS) {
             texts[page - 1] = content;
             scanned += 1;
@@ -410,7 +419,7 @@ async function indexBook(id) {
         }
       };
       await Promise.all(Array.from({ length: Math.min(OCR_JOBS, todo.length) }, () => worker()));
-      log(`${id}: OCR распознал ${scanned}/${todo.length} стр. (dpi ${dpi})`);
+      log(`${id}: OCR распознал ${scanned}/${todo.length} стр. (${maxPx} px)`);
     }
 
     // Совсем без текста: запасной vision-проход (по умолчанию выключен).
