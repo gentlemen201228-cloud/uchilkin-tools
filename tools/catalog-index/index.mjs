@@ -177,10 +177,14 @@ async function ocrPage(pdfPath, page, dir, maxPx) {
   const file = `${prefix}.png`;
   if (!fs.existsSync(file)) return '';
   try {
+    // Tesseract включает OpenMP и при нескольких процессах начинает тормозить
+    // в сотни раз (проверено: 4 страницы = 292 с вместо 2,7 с). Один поток на
+    // процесс — и параллельность снова работает.
     const { stdout } = await execFileAsync('tesseract', [file, 'stdout', '-l', 'rus+eng', '--psm', '3'], {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
       timeout: 120_000,
+      env: { ...process.env, OMP_THREAD_LIMIT: '1' },
     });
     return stdout.replace(/\u0000/g, '').replace(/\r\n?/g, '\n');
   } catch {
