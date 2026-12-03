@@ -238,6 +238,10 @@ jobs:
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
+          if [ "$GEN" -ge 12 ]; then
+            echo "поколение $GEN — стоп, дальше только мёртвые книги"
+            exit 0
+          fi
           gh workflow run catalog-sync.yml -R "$GITHUB_REPOSITORY" || true
           gh workflow run catalog-manifest.yml -R "$GITHUB_REPOSITORY" || true
           NEXT=$((GEN + 1))
