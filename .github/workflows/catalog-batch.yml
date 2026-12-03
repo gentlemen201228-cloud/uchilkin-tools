@@ -18,6 +18,10 @@ on:
         description: 'Книг на одну задачу'
         required: false
         default: '3'
+      jobs:
+        description: 'Задач за волну (ограничивает коммиты HF в час)'
+        required: false
+        default: '20'
       max_parallel:
         description: 'Сколько задач одновременно'
         required: false
@@ -72,7 +76,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           CHUNK: ${{ inputs.chunk_size || '3' }}
-          MAX_JOBS: '250'
+          MAX_JOBS: ${{ inputs.jobs || '20' }}
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
@@ -167,7 +171,7 @@ jobs:
 
   next:
     needs: [plan, import]
-    if: ${{ always() && needs.plan.outputs.total != '0' && needs.import.result != 'cancelled' && fromJson(inputs.generation || '0') < 3 }}
+    if: ${{ always() && needs.plan.outputs.total != '0' && needs.import.result != 'cancelled' && fromJson(inputs.generation || '0') < 60 }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -217,6 +221,7 @@ jobs:
           PAUSE: ${{ inputs.pause || '600' }}
           CHUNK: ${{ inputs.chunk_size || '3' }}
           PARALLEL: ${{ inputs.max_parallel || '20' }}
+          JOBS: ${{ inputs.jobs || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
           GRADE: ${{ inputs.grade || '' }}
@@ -229,6 +234,7 @@ jobs:
             -R "$GITHUB_REPOSITORY" \
             -f chunk_size="$CHUNK" \
             -f max_parallel="$PARALLEL" \
+            -f jobs="$JOBS" \
             -f delay="$DELAY" \
             -f from="$FROM" \
             -f grade="$GRADE" \
