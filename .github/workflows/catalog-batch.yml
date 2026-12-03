@@ -26,7 +26,7 @@ on:
       max_parallel:
         description: 'Сколько задач одновременно'
         required: false
-        default: '20'
+        default: '8'
       grade:
         description: 'Класс (1–11, пусто — все)'
         required: false
@@ -55,6 +55,10 @@ on:
 permissions:
   contents: read
   actions: write
+
+concurrency:
+  group: catalog-batch
+  cancel-in-progress: false
 
 jobs:
   plan:
@@ -132,7 +136,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.total != '0'
     strategy:
-      max-parallel: ${{ fromJson(inputs.max_parallel || '20') }}
+      max-parallel: ${{ fromJson(inputs.max_parallel || '8') }}
       fail-fast: false
       matrix:
         ids: ${{ fromJson(needs.plan.outputs.chunks) }}
@@ -221,7 +225,7 @@ jobs:
           GEN: ${{ inputs.generation || '0' }}
           PAUSE: ${{ inputs.pause || '600' }}
           CHUNK: ${{ inputs.chunk_size || '3' }}
-          PARALLEL: ${{ inputs.max_parallel || '20' }}
+          PARALLEL: ${{ inputs.max_parallel || '8' }}
           JOBS: ${{ inputs.jobs || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}

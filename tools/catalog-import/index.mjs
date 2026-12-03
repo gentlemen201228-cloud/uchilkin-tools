@@ -127,7 +127,7 @@ const SYSTEM_CTX = { initData: { user: { id: 0 } } };
 async function run(args) {
   // Управляющий API tgcloud ограничивает частоту. Пакетный импорт лезет в него
   // из десятков задач сразу, поэтому 429 здесь — обычное дело, а не сбой.
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 14; attempt += 1) {
     let res;
     try {
       res = await fetch(`${CLOUD}/${APP_ID}/manage/run`, {
@@ -140,7 +140,7 @@ async function run(args) {
         body: JSON.stringify({ module: 'endpoints/jobs', sources: SOURCES, args, ctx: SYSTEM_CTX }),
       });
     } catch (err) {
-      if (attempt < 7) {
+      if (attempt < 13) {
         await sleep(2000 * (attempt + 1));
         continue;
       }
@@ -162,11 +162,11 @@ async function run(args) {
     if (!res.ok || data?.ok === false) {
       const message = String(data?.description || `HTTP ${res.status}`);
       const retryAfter = /retry after (\d+)/i.exec(message);
-      if (retryAfter && attempt < 7) {
+      if (retryAfter && attempt < 13) {
         await sleep((Number(retryAfter[1]) + 1) * 1000);
         continue;
       }
-      if (attempt < 7 && (res.status === 429 || res.status >= 500)) {
+      if (attempt < 13 && (res.status === 429 || res.status >= 500)) {
         await sleep(2000 * (attempt + 1));
         continue;
       }
@@ -486,12 +486,6 @@ async function runBatch({ list, hfHave, args, tmpDir, budget, startedAt }) {
     }
     const prefix = `[${index + 1}/${list.length}] ${row.id}`;
     try {
-      const status = await run({ action: 'catalog-status', catalog_id: row.id });
-      if (status?.exists) {
-        stats.skipped += 1;
-        log(`${prefix}: уже в каталоге (${status.index_state || 'без индекса'})`);
-        continue;
-      }
       const dest = path.join(tmpDir, `${row.id}.pdf`);
       const size = await downloadPdf(row.source, dest, args.from);
       picked.push({ row, dest, size });
