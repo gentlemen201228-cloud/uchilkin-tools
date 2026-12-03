@@ -51,6 +51,10 @@ on:
         description: 'Пауза перед следующей волной, секунд (служебное)'
         required: false
         default: '3600'
+      max_bytes:
+        description: 'Сколько байт качать в одной задаче'
+        required: false
+        default: '300000000'
 
 permissions:
   contents: read
@@ -141,7 +145,7 @@ jobs:
       matrix:
         ids: ${{ fromJson(needs.plan.outputs.chunks) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -169,8 +173,9 @@ jobs:
           IDS: ${{ matrix.ids }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
+          MAX_BYTES: ${{ inputs.max_bytes || '300000000' }}
         run: |
-          args=(--via hf --ids "$IDS" --batch --max-bytes 36000000 --delay "$DELAY")
+          args=(--via hf --ids "$IDS" --batch --max-bytes "$MAX_BYTES" --delay "$DELAY")
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
           node tools/catalog-import/index.mjs "${args[@]}"
 
@@ -229,6 +234,7 @@ jobs:
           JOBS: ${{ inputs.jobs || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
+          MAX_BYTES: ${{ inputs.max_bytes || '300000000' }}
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
@@ -252,4 +258,5 @@ jobs:
             -f grade="$GRADE" \
             -f subject="$SUBJECT" \
             -f generation="$NEXT" \
-            -f pause="$PAUSE"
+            -f pause="$PAUSE" \
+            -f max_bytes="$MAX_BYTES"
