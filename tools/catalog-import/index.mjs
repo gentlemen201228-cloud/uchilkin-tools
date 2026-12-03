@@ -462,6 +462,24 @@ function authorsOf(row) {
   return '';
 }
 
+/* Сколько коммитов в датасет ушло за последний час. HF разрешает 128,
+   поэтому волну лучше не начинать, пока окно не освободилось: иначе
+   книги скачаются зря и не смогут загрузиться. */
+async function commitsLastHour() {
+  try {
+    const res = await fetch(`https://huggingface.co/api/datasets/${HF_REPO}/commits/main?limit=200`, {
+      headers: HF_TOKEN ? { Authorization: `Bearer ${HF_TOKEN}` } : {},
+    });
+    if (!res.ok) return null;
+    const list = await res.json();
+    if (!Array.isArray(list)) return null;
+    const hourAgo = Date.now() - 3_600_000;
+    return list.filter((item) => new Date(item.date || item.createdAt || 0).getTime() > hourAgo).length;
+  } catch {
+    return null;
+  }
+}
+
 /* Пакетный импорт: книги качаются подряд с одного адреса (пока не упрёмся
    в лимит источника ~38 МБ), затем уходят в датасет одним коммитом.
    Так тратится меньше коммитов HF, а волна успевает больше. */
@@ -472,6 +490,13 @@ async function runBatch({ list, hfHave, args, tmpDir, budget, startedAt }) {
   const maxBooks = args.limit || list.length;
   const picked = [];
   let totalBytes = 0;
+
+  const recent = await commitsLastHour();
+  if (recent !== null && recent >= 118) {
+    stats.stoppedByBudget = true;
+    log(`за час уже ${recent} коммитов HF (лимит 128) — волна подождёт следующего окна`);
+    return stats;
+  }
 
   for (const [index, row] of list.entries()) {
     if (budget && (Date.now() - startedAt) / 60_000 >= budget) {
@@ -515,8 +540,14 @@ async function runBatch({ list, hfHave, args, tmpDir, budget, startedAt }) {
   try {
     await uploadPdfs(entries);
   } catch (err) {
+    const message = String(err?.message || err);
+    if (/rate limit for repository commit creation/i.test(message)) {
+      stats.stoppedByBudget = true;
+      log('лимит коммитов HF исчерпан — волна подождёт следующего окна');
+      return stats;
+    }
     stats.failed += entries.length;
-    log(`пакет: загрузка в HF не удалась — ${String(err?.message || err).slice(0, 220)}`);
+    log(`пакет: загрузка в HF не удалась — ${message.slice(0, 220)}`);
     return stats;
   }
   for (const { row } of entries) fs.rmSync(path.join(tmpDir, `${row.id}.pdf`), { force: true });
