@@ -215,6 +215,11 @@ async function downloadPdf(url, dest, from = '') {
           target = wrap(new URL(found[0].replace(/&amp;/g, '&'), SOURCE_REFERER).href);
           throw new Error('страница книги — повтор по прямой ссылке');
         }
+        if (/удалили по просьбе правообладателя/i.test(html)) {
+          const gone = new Error('книга удалена у источника');
+          gone.gone = true;
+          throw gone;
+        }
         const htmlError = new Error('источник отдал HTML, а не PDF');
         htmlError.html = true;
         throw htmlError;
@@ -238,6 +243,7 @@ async function downloadPdf(url, dest, from = '') {
       // 403 — блокировка адреса, а не сбой сети: ждать и долбить бессмысленно,
       // задача должна быстро уйти и уступить место свежей машине.
       // 429 и антибот-заглушка — временные: ждём окно и пробуем снова.
+      if (err?.gone) break;
       if (err?.status === 403 && attempt >= 2) break;
       if (attempt < 10) {
         const wait =

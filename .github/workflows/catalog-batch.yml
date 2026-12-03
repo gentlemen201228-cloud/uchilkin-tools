@@ -219,6 +219,8 @@ jobs:
           PARALLEL: ${{ inputs.max_parallel || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
+          GRADE: ${{ inputs.grade || '' }}
+          SUBJECT: ${{ inputs.subject || '' }}
         run: |
           NEXT=$((GEN + 1))
           echo "пауза $PAUSE с, чтобы адреса остыли"
@@ -229,5 +231,7 @@ jobs:
             -f max_parallel="$PARALLEL" \
             -f delay="$DELAY" \
             -f from="$FROM" \
+            -f grade="$GRADE" \
+            -f subject="$SUBJECT" \
             -f generation="$NEXT" \
             -f pause="$PAUSE"
