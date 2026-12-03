@@ -18,7 +18,7 @@ on:
       chunk_size:
         description: 'Книг на одну задачу'
         required: false
-        default: '4'
+        default: '10'
       jobs:
         description: 'Задач за волну (ограничивает коммиты HF в час)'
         required: false
@@ -54,7 +54,7 @@ on:
       max_bytes:
         description: 'Сколько байт качать в одной задаче'
         required: false
-        default: '120000000'
+        default: '150000000'
 
 permissions:
   contents: read
@@ -173,7 +173,7 @@ jobs:
           IDS: ${{ matrix.ids }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
-          MAX_BYTES: ${{ inputs.max_bytes || '120000000' }}
+          MAX_BYTES: ${{ inputs.max_bytes || '150000000' }}
         run: |
           args=(--via hf --ids "$IDS" --batch --max-bytes "$MAX_BYTES" --delay "$DELAY")
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
@@ -234,7 +234,7 @@ jobs:
           JOBS: ${{ inputs.jobs || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
-          MAX_BYTES: ${{ inputs.max_bytes || '120000000' }}
+          MAX_BYTES: ${{ inputs.max_bytes || '150000000' }}
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
