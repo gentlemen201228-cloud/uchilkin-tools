@@ -18,11 +18,11 @@ on:
       chunk_size:
         description: 'Книг на одну задачу'
         required: false
-        default: '3'
+        default: '4'
       jobs:
         description: 'Задач за волну (ограничивает коммиты HF в час)'
         required: false
-        default: '120'
+        default: '124'
       max_parallel:
         description: 'Сколько задач одновременно'
         required: false
