@@ -363,8 +363,12 @@ async function uploadBook(payload) {
       const text = await res.text();
       if (res.ok) return;
       lastError = new Error(`HF ${res.status}: ${text.slice(0, 200)}`);
-      // 409 — параллельная задача успела создать коммит; просто повторяем.
       if (res.status === 401 || res.status === 403) break;
+      // 409 — параллельная задача успела создать коммит; 429 — слишком часто.
+      // Оба лечатся паузой и повтором, просто для 429 пауза длиннее.
+      const wait = res.status === 429 ? 8000 * (attempt + 1) : 2000 * (attempt + 1);
+      await sleep(wait + Math.random() * 1500);
+      continue;
     } catch (err) {
       lastError = err;
     }
