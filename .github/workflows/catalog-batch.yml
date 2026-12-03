@@ -18,7 +18,7 @@ on:
       chunk_size:
         description: 'Книг на одну задачу'
         required: false
-        default: '2'
+        default: '3'
       jobs:
         description: 'Задач за волну (ограничивает коммиты HF в час)'
         required: false
