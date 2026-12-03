@@ -187,7 +187,7 @@ async function downloadPdf(url, dest, from = '') {
   let lastError = null;
   const wrap = (value) => (from === 'worker' ? viaWorker(value) : value);
   let target = wrap(url);
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
     try {
       const res = await fetch(target, {
         headers: {
@@ -215,7 +215,9 @@ async function downloadPdf(url, dest, from = '') {
           target = wrap(new URL(found[0].replace(/&amp;/g, '&'), SOURCE_REFERER).href);
           throw new Error('страница книги — повтор по прямой ссылке');
         }
-        throw new Error('источник отдал HTML, а не PDF');
+        const htmlError = new Error('источник отдал HTML, а не PDF');
+        htmlError.html = true;
+        throw htmlError;
       }
       const length = Number(res.headers.get('content-length') || 0);
       if (length && length > MAX_PDF_BYTES) throw new Error(`слишком большой файл: ${length} байт`);
