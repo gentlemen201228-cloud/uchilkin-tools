@@ -245,8 +245,8 @@ jobs:
           gh workflow run catalog-batch.yml \
             -R "$GITHUB_REPOSITORY" \
             -f chunk_size="$CHUNK" \
-            -f max_parallel="$PARALLEL" \
-            -f jobs=30 \
+            -f max_parallel=16 \
+            -f jobs=60 \
             -f delay="$DELAY" \
             -f from="$FROM" \
             -f grade="$GRADE" \
