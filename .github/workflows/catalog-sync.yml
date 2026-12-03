@@ -5,13 +5,13 @@ name: Catalog sync
 # а регистрация проходит пачками по 50 книг. Запускается после каждой волны.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '43 */6 * * *'
     inputs:
       delay:
         description: 'Пауза между пачками каталога, секунд'
         required: false
         default: '1'
+  schedule:
+    - cron: '43 */6 * * *'
 
 concurrency:
   group: catalog-sync
