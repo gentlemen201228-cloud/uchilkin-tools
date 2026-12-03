@@ -237,7 +237,7 @@ jobs:
           # Разметка идёт параллельно импорту, но без наложения запусков.
           ACTIVE=$(gh run list --workflow catalog-index.yml -R "$GITHUB_REPOSITORY" --limit 1 --json status --jq '.[0].status' || true)
           if [ "$ACTIVE" != "in_progress" ] && [ "$ACTIVE" != "queued" ] && [ "$ACTIVE" != "waiting" ]; then
-            gh workflow run catalog-index.yml -R "$GITHUB_REPOSITORY" -f chunk_size=4 -f max_parallel=20 -f max_minutes=300 -f ocr_jobs=4 || true
+            gh workflow run catalog-index.yml -R "$GITHUB_REPOSITORY" -f chunk_size=2 -f max_parallel=20 -f max_minutes=300 -f ocr_jobs=4 || true
           fi
           NEXT=$((GEN + 1))
           echo "пауза $PAUSE с, чтобы адреса остыли"
