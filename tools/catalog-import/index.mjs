@@ -235,12 +235,19 @@ async function downloadPdf(url, dest, from = '') {
       return bytes.length;
     } catch (err) {
       lastError = err;
-      const hard = err?.status === 403 || err?.status === 429;
       // 403 — блокировка адреса, а не сбой сети: ждать и долбить бессмысленно,
       // задача должна быстро уйти и уступить место свежей машине.
-      if (hard && attempt >= 2) break;
-      if (attempt < 5) {
-        const wait = hard ? 4000 : 1500 * attempt;
+      // 429 и антибот-заглушка — временные: ждём окно и пробуем снова.
+      if (err?.status === 403 && attempt >= 2) break;
+      if (attempt < 10) {
+        const wait =
+          err?.status === 429
+            ? 45_000 + Math.random() * 45_000
+            : err?.html
+              ? 30_000
+              : err?.status === 403
+                ? 4000
+                : 1500 * attempt;
         await sleep(wait);
       }
     }
