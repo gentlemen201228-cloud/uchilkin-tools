@@ -206,6 +206,7 @@ async function downloadPdf(url, dest, from = '') {
           'Sec-Fetch-Site': 'same-origin',
         },
         redirect: 'follow',
+        signal: AbortSignal.timeout(120_000),
       });
       if (!res.ok) {
         const err = new Error(`HTTP ${res.status}`);
