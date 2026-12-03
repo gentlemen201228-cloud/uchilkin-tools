@@ -495,7 +495,7 @@ async function runBatch({ list, hfHave, args, tmpDir, budget, startedAt }) {
   let totalBytes = 0;
 
   const recent = await commitsLastHour();
-  if (recent !== null && recent >= 100) {
+  if (recent !== null && recent >= 118) {
     stats.stoppedByBudget = true;
     log(`за час уже ${recent} коммитов HF — волна подождёт, чтобы не упереться в лимит 128`);
     return stats;
