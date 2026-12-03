@@ -1,0 +1,41 @@
+name: Probe direct batch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Восемь книг подряд с одного адреса
+        run: |
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+          const headers = { 'User-Agent': UA, Referer: 'https://so.11klasov.net/' };
+          const ids = ['so-20977','so-5340','so-13984','so-20932','so-374','so-16075','so-20956','so-20776'];
+          const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+          let total = 0;
+          for (const id of ids) {
+            const b = all.find((x) => x.id === id);
+            if (!b) { console.log(id, 'нет в манифесте'); continue; }
+            try {
+              const r = await fetch(b.source, { headers, redirect: 'follow' });
+              const text = await r.text();
+              const link = text.match(/\/download\/\d+\/[^"'\s]+?pdf/i);
+              if (!link) { console.log(id, 'страница', r.status, text.length, 'ссылки нет'); continue; }
+              const abs = new URL(link[0].replace(/&amp;/g, '&'), 'https://so.11klasov.net/').href;
+              const p = await fetch(abs, { headers, redirect: 'follow' });
+              if (!p.ok) { console.log(id, 'pdf', p.status, 'всего', (total / 1048576).toFixed(1) + 'МБ'); continue; }
+              const buf = Buffer.from(await p.arrayBuffer());
+              total += buf.length;
+              console.log(id, 'pdf', p.status, (buf.length / 1048576).toFixed(1) + 'МБ', 'всего', (total / 1048576).toFixed(1) + 'МБ', buf.subarray(0, 4).toString() === '%PDF' ? 'ok' : 'не PDF');
+            } catch (e) {
+              console.log(id, 'ошибка', String(e.message).slice(0, 80));
+            }
+          }
+          JS
