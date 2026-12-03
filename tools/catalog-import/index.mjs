@@ -76,6 +76,7 @@ function parseArgs(argv) {
     via: VIA,
     from: '',
     batch: false,
+    catalogOnly: false,
     maxBytes: 36 * 1024 * 1024,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -91,6 +92,7 @@ function parseArgs(argv) {
     else if (arg === '--from') out.from = next().toLowerCase();
     else if (arg === '--max-bytes') out.maxBytes = Math.max(1, Number(next()) || out.maxBytes);
     else if (arg === '--batch') out.batch = true;
+    else if (arg === '--catalog-only') out.catalogOnly = true;
     else if (arg === '--dry-run') out.dryRun = true;
     else if (arg === '--force') out.force = true;
   }
@@ -552,35 +554,73 @@ async function runBatch({ list, hfHave, args, tmpDir, budget, startedAt }) {
   }
   for (const { row } of entries) fs.rmSync(path.join(tmpDir, `${row.id}.pdf`), { force: true });
   log(`пакет: загружено в HF ${entries.length} книг`);
+  stats.added += entries.length;
+  log('карточки в каталоге обновит отдельный проход catalog-sync');
+  return stats;
+}
 
-  for (const entry of entries) {
-    const { row } = entry;
+/* Карточки каталога по факту загруженных PDF. Регистрация идёт пачками
+   через catalog-add-many: управляющий API tgcloud ограничивает частоту,
+   а десятки параллельных задач импорта больше его не дёргают. */
+async function syncCatalog(args) {
+  const all = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+  const sizes = new Map();
+  let url = `https://huggingface.co/api/datasets/${HF_REPO}/tree/main/catalog?recursive=false&limit=1000`;
+  while (url) {
+    const res = await fetch(url, { headers: HF_TOKEN ? { Authorization: `Bearer ${HF_TOKEN}` } : {} });
+    if (!res.ok) throw new Error(`HF tree: HTTP ${res.status}`);
+    const page = await res.json();
+    if (!Array.isArray(page)) break;
+    for (const file of page) {
+      if (!file.path.endsWith('.pdf')) continue;
+      const id = file.path.split('/').pop().replace(/\.pdf$/, '');
+      sizes.set(id, Number(file.size || file.lfs?.size || 0));
+    }
+    const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') || '');
+    url = next ? next[1] : '';
+  }
+  log(`в HF: ${sizes.size}`);
+
+  const books = all
+    .filter((row) => sizes.has(row.id))
+    .map((row) => ({
+      id: row.id,
+      subject: row.subject,
+      grade: row.grade,
+      title: cleanTitle(row.title),
+      author: authorsOf(row),
+      publisher: 'so.11klasov.net',
+      cover_url: row.cover || '',
+      source_url: row.source || '',
+      hf_path: `catalog/${row.id}.pdf`,
+      size: sizes.get(row.id) || 0,
+      parts: [],
+    }));
+
+  const chunkSize = Math.max(1, Math.min(60, args.limit || 50));
+  let created = 0;
+  let updated = 0;
+  let failed = 0;
+  let processed = 0;
+  for (let i = 0; i < books.length; i += chunkSize) {
+    const chunk = books.slice(i, i + chunkSize);
     try {
-      await run({
-        action: 'catalog-add',
-        book: {
-          id: row.id,
-          subject: row.subject,
-          grade: row.grade,
-          title: cleanTitle(row.title),
-          author: authorsOf(row),
-          publisher: 'so.11klasov.net',
-          cover_url: row.cover || '',
-          source_url: row.source || '',
-          hf_path: entry.hfPath,
-          size: entry.bytes.length,
-          parts: [],
-        },
-      });
-      stats.added += 1;
-      log(`[${row.id}]: добавлено в каталог`);
+      const res = await run({ action: 'catalog-add-many', books: chunk });
+      created += Number(res?.created) || 0;
+      updated += Number(res?.updated) || 0;
+      failed += Array.isArray(res?.failed) ? res.failed.length : 0;
     } catch (err) {
-      stats.failed += 1;
-      log(`[${row.id}]: ошибка каталога — ${String(err?.message || err).slice(0, 220)}`);
+      failed += chunk.length;
+      log(`каталог: пачка ${i + 1}—${i + chunk.length}: ${String(err?.message || err).slice(0, 180)}`);
+    }
+    processed += chunk.length;
+    if (processed % 300 === 0 || processed === books.length) {
+      log(`каталог: ${processed}/${books.length}, создано ${created}, обновлено ${updated}, ошибок ${failed}`);
     }
     if (args.delay) await sleep(args.delay * 1000);
   }
-  return stats;
+  log(`итог каталога: создано ${created}, обновлено ${updated}, ошибок ${failed}`);
+  return { added: created, skipped: updated, failed, stoppedByBudget: false };
 }
 
 async function main() {
@@ -635,7 +675,12 @@ async function main() {
   let skipped = 0;
   let failed = 0;
   try {
-    if (args.batch) {
+    if (args.catalogOnly) {
+      const result = await syncCatalog(args);
+      added = result.added;
+      skipped = result.skipped;
+      failed = result.failed;
+    } else if (args.batch) {
       const result = await runBatch({ list, hfHave, args, tmpDir, budget, startedAt });
       added = result.added;
       skipped = result.skipped;

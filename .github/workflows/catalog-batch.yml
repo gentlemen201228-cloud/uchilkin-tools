@@ -232,6 +232,7 @@ jobs:
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
+          gh workflow run catalog-sync.yml -R "$GITHUB_REPOSITORY" || true
           gh workflow run catalog-manifest.yml -R "$GITHUB_REPOSITORY" || true
           NEXT=$((GEN + 1))
           echo "пауза $PAUSE с, чтобы адреса остыли"

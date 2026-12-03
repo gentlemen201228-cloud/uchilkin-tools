@@ -1,0 +1,42 @@
+name: Catalog sync
+
+# Регистрирует в боте карточки всех книг, которые уже лежат в HF.
+# Идёт отдельно от импорта: десятки параллельных задач не дёргают tgcloud,
+# а регистрация проходит пачками по 50 книг. Запускается после каждой волны.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 */6 * * *'
+    inputs:
+      delay:
+        description: 'Пауза между пачками каталога, секунд'
+        required: false
+        default: '1'
+
+concurrency:
+  group: catalog-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Карточки в каталоге
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+          DELAY: ${{ inputs.delay || '1' }}
+        run: node tools/catalog-import/index.mjs --catalog-only --delay "$DELAY"
