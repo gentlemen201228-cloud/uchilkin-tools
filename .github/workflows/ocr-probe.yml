@@ -1,0 +1,71 @@
+name: OCR probe
+
+# Диагностика скорости распознавания: рендер страницы и tesseract на тех же
+# настройках, что у catalog-index. Нужна, чтобы понять, почему книга на 64
+# страницы размечается полчаса.
+
+on:
+  workflow_dispatch:
+    inputs:
+      book:
+        description: 'id книги'
+        required: false
+        default: 'so-12664'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Poppler и OCR
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-rus
+          nproc
+          free -m | head -2
+
+      - name: Замеры
+        env:
+          BOOK: ${{ inputs.book || 'so-12664' }}
+        run: |
+          set -x
+          curl -sSL -o book.pdf "https://catalog.uchilkin.online/catalog/${BOOK}.pdf"
+          ls -l book.pdf
+          pdfinfo book.pdf | head -12
+
+          echo '--- render 2300 gray ---'
+          /usr/bin/time -f 'render %e s' pdftoppm -gray -png -scale-to 2300 -f 5 -l 5 -singlefile book.pdf p2300
+          ls -l p2300.png
+
+          echo '--- tesseract rus+eng 2300 ---'
+          /usr/bin/time -f 'ocr %e s' tesseract p2300.png stdout -l rus+eng --psm 3 > o2300.txt 2>t2300.log || cat t2300.log
+          wc -c o2300.txt
+          head -5 o2300.txt
+
+          echo '--- tesseract rus 2300 ---'
+          /usr/bin/time -f 'ocr-rus %e s' tesseract p2300.png stdout -l rus --psm 3 > o2300r.txt 2>/dev/null || true
+          wc -c o2300r.txt
+
+          echo '--- render 1600 gray ---'
+          /usr/bin/time -f 'render %e s' pdftoppm -gray -png -scale-to 1600 -f 5 -l 5 -singlefile book.pdf p1600
+
+          echo '--- tesseract rus+eng 1600 ---'
+          /usr/bin/time -f 'ocr %e s' tesseract p1600.png stdout -l rus+eng --psm 3 > o1600.txt 2>/dev/null || true
+          wc -c o1600.txt
+
+          echo '--- 4 pages parallel 2300 ---'
+          /usr/bin/time -f 'parallel %e s' bash -c '
+            for p in 6 7 8 9; do
+              pdftoppm -gray -png -scale-to 2300 -f $p -l $p -singlefile book.pdf q$p 2>/dev/null &&
+              tesseract q$p.png stdout -l rus+eng --psm 3 > q$p.txt 2>/dev/null &
+            done
+            wait
+          '
+          wc -c q6.txt q7.txt q8.txt q9.txt
