@@ -1,0 +1,143 @@
+name: Catalog index
+
+# Массовая разметка книг каталога: PDF из приватного HF → текстовый слой +
+# OCR сканов → catalog/<id>.json рядом с PDF. Каждая задача берёт несколько
+# книг, поэтому 1000+ книг размечаются десятками машин за одну ночь.
+#
+# Повторный запуск безопасен: план исключает книги, у которых JSON уже есть.
+on:
+  workflow_dispatch:
+    inputs:
+      chunk_size:
+        description: 'Книг на одну задачу'
+        required: false
+        default: '5'
+      max_parallel:
+        description: 'Сколько задач одновременно'
+        required: false
+        default: '20'
+      max_minutes:
+        description: 'Бюджет времени одной задачи, минут'
+        required: false
+        default: '300'
+      ids:
+        description: 'Только эти книги (id через запятую, пусто — все)'
+        required: false
+        default: ''
+      vision:
+        description: 'Запасной vision-проход по страницам без OCR (1/0)'
+        required: false
+        default: '0'
+      ocr_jobs:
+        description: 'Потоков OCR на задачу'
+        required: false
+        default: '3'
+
+concurrency:
+  group: catalog-index
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      chunks: ${{ steps.plan.outputs.chunks }}
+      total: ${{ steps.plan.outputs.total }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - id: plan
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO: ${{ vars.HF_REPO || 'Boris20128/uchilkin-catalog' }}
+          CHUNK: ${{ inputs.chunk_size || '5' }}
+          ONLY: ${{ inputs.ids || '' }}
+        run: |
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          const repo = process.env.HF_REPO || 'Boris20128/uchilkin-catalog';
+          const token = process.env.HF_TOKEN || '';
+          const only = new Set(String(process.env.ONLY || '').split(',').map((s) => s.trim()).filter(Boolean));
+
+          async function listCatalog() {
+            const pdf = new Set();
+            const json = new Set();
+            let url = `https://huggingface.co/api/datasets/${repo}/tree/main/catalog?recursive=false&limit=1000`;
+            while (url) {
+              const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+              if (!res.ok) throw new Error(`HF ${res.status}`);
+              const page = await res.json();
+              if (!Array.isArray(page)) break;
+              for (const f of page) {
+                if (!f.path.startsWith('catalog/')) continue;
+                if (f.path.endsWith('.pdf')) pdf.add(f.path.slice('catalog/'.length, -4));
+                if (f.path.endsWith('.json')) json.add(f.path.slice('catalog/'.length, -5));
+              }
+              const m = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') || '');
+              url = m ? m[1] : '';
+            }
+            return { pdf, json };
+          }
+
+          const manifest = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+          const unavailable = new Set(
+            (JSON.parse(fs.readFileSync('tools/catalog-import/unavailable.json', 'utf8')).ids || []).map(String),
+          );
+          const { pdf, json } = await listCatalog();
+          const missing = manifest.filter(
+            (b) => pdf.has(b.id) && !json.has(b.id) && !unavailable.has(b.id) && (!only.size || only.has(b.id)),
+          );
+          const chunk = Math.max(1, Number(process.env.CHUNK) || 5);
+          const chunks = [];
+          for (let i = 0; i < missing.length && chunks.length < 255; i += chunk) {
+            chunks.push(missing.slice(i, i + chunk).map((b) => b.id).join(','));
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `chunks=${JSON.stringify(chunks)}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `total=${missing.length}\n`);
+          console.log(`PDF в HF: ${pdf.size}, разборов: ${json.size}, осталось разметить: ${missing.length}, задач: ${chunks.length} по ${chunk}`);
+          JS
+
+  index:
+    needs: plan
+    if: needs.plan.outputs.total != '0'
+    strategy:
+      max-parallel: ${{ fromJson(inputs.max_parallel || '20') }}
+      fail-fast: false
+      matrix:
+        ids: ${{ fromJson(needs.plan.outputs.chunks) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Poppler и OCR
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-rus
+          pdftotext -v 2>&1 | head -1
+          tesseract --version 2>&1 | head -1
+
+      - name: Разметка пачки
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO: ${{ vars.HF_REPO || 'Boris20128/uchilkin-catalog' }}
+          CATALOG_BASE: ${{ vars.CATALOG_BASE || 'https://catalog.uchilkin.online' }}
+          IDS: ${{ matrix.ids }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '300' }}
+          OCR_JOBS: ${{ inputs.ocr_jobs || '3' }}
+          VISION: ${{ inputs.vision || '0' }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE: ${{ vars.LLM_BASE || 'https://api.reformboss.com/v1' }}
+        run: node tools/catalog-index/index.mjs

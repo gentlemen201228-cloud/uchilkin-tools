@@ -8,9 +8,10 @@ name: Catalog batch
 # Волны идут одна за другой сами: в конце запуска следующий workflow
 # ставится в очередь через GitHub API. Расписание — страховка на случай,
 # если цепочка оборвётся. Когда загружать нечего, цепочка останавливается.
+# Импорт завершён: в датасете 1026 книг, ещё 31 удалена у источника
+# (см. tools/catalog-import/unavailable.json). Плановый запуск выключен,
+# чтобы цепочка не крутила недоступные книги. Остался ручной запуск.
 on:
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
     inputs:
       chunk_size:
@@ -98,6 +99,9 @@ jobs:
           }
 
           const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+          const unavailable = new Set(
+            (JSON.parse(fs.readFileSync('tools/catalog-import/unavailable.json', 'utf8')).ids || []).map(String),
+          );
           const have = await listHave();
           const chunk = Math.max(1, Number(process.env.CHUNK) || 3);
           const grade = Number(process.env.GRADE) || 0;
@@ -105,6 +109,7 @@ jobs:
           const missing = all.filter(
             (b) =>
               !have.has(b.id) &&
+              !unavailable.has(b.id) &&
               (!grade || Number(b.grade) === grade) &&
               (!subject || b.subject === subject),
           );
@@ -162,7 +167,7 @@ jobs:
 
   next:
     needs: [plan, import]
-    if: ${{ always() && needs.plan.outputs.total != '0' && fromJson(inputs.generation || '0') < 40 }}
+    if: ${{ always() && needs.plan.outputs.total != '0' && needs.import.result != 'cancelled' && fromJson(inputs.generation || '0') < 3 }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -185,6 +190,9 @@ jobs:
           const repo = process.env.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog';
           const token = process.env.HF_TOKEN || '';
           const all = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
+          const unavailable = new Set(
+            (JSON.parse(fs.readFileSync('tools/catalog-import/unavailable.json', 'utf8')).ids || []).map(String),
+          );
           const have = new Set();
           let url = `https://huggingface.co/api/datasets/${repo}/tree/main/catalog?recursive=false&limit=1000`;
           while (url) {
@@ -196,7 +204,7 @@ jobs:
             const m = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') || '');
             url = m ? m[1] : '';
           }
-          const missing = all.filter((b) => !have.has(b.id)).length;
+          const missing = all.filter((b) => !have.has(b.id) && !unavailable.has(b.id)).length;
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `missing=${missing}\n`);
           console.log(`осталось: ${missing}`);
           JS
