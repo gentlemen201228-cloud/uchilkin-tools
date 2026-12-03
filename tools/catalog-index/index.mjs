@@ -378,7 +378,7 @@ async function uploadBooks(payloads) {
   }
   const body = `${lines.join('\n')}\n`;
   let lastError = null;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
     try {
       const res = await fetch(`https://huggingface.co/api/datasets/${HF_REPO}/commit/main`, {
         method: 'POST',
@@ -394,7 +394,7 @@ async function uploadBooks(payloads) {
       if (res.ok) return payloads.length;
       lastError = new Error(`HF ${res.status}: ${text.slice(0, 200)}`);
       if (res.status === 401 || res.status === 403) break;
-      const wait = retryDelayMs(res, text, attempt);
+      const wait = Math.min(retryDelayMs(res, text, attempt), 240_000);
       log(`HF занят (${res.status}) — пауза ${Math.round(wait / 1000)} с, потом повтор`);
       await sleep(wait);
       continue;
