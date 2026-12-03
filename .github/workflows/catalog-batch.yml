@@ -54,7 +54,7 @@ on:
       max_bytes:
         description: 'Сколько байт качать в одной задаче'
         required: false
-        default: '300000000'
+        default: '120000000'
 
 permissions:
   contents: read
@@ -173,7 +173,7 @@ jobs:
           IDS: ${{ matrix.ids }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
-          MAX_BYTES: ${{ inputs.max_bytes || '300000000' }}
+          MAX_BYTES: ${{ inputs.max_bytes || '120000000' }}
         run: |
           args=(--via hf --ids "$IDS" --batch --max-bytes "$MAX_BYTES" --delay "$DELAY")
           if [ -n "$FROM" ] && [ "$FROM" != "source" ]; then args+=(--from "$FROM"); fi
@@ -234,7 +234,7 @@ jobs:
           JOBS: ${{ inputs.jobs || '20' }}
           DELAY: ${{ inputs.delay || '2' }}
           FROM: ${{ inputs.from || 'worker' }}
-          MAX_BYTES: ${{ inputs.max_bytes || '300000000' }}
+          MAX_BYTES: ${{ inputs.max_bytes || '120000000' }}
           GRADE: ${{ inputs.grade || '' }}
           SUBJECT: ${{ inputs.subject || '' }}
         run: |
