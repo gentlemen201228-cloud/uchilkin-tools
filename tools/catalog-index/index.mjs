@@ -341,18 +341,44 @@ function parseVisionLabels(text) {
 
 /* --------------------------------- HF --------------------------------- */
 
-async function uploadBook(payload) {
-  const content = Buffer.from(JSON.stringify(payload)).toString('base64');
-  const body =
-    JSON.stringify({ key: 'header', value: { summary: `Разметка ${payload.id}` } }) +
-    '\n' +
+/** Пауза из ответа HF: «about 44 minutes», «about 1 hour» или retry-after. */
+function retryDelayMs(res, text, attempt) {
+  const header = Number(res.headers.get('retry-after')) || 0;
+  if (header > 0) return Math.min(header, 4200) * 1000 + 5000;
+  const hours = /in about\s+(\d+)\s+hour/i.exec(text);
+  if (hours) return Math.min(Number(hours[1]), 2) * 3_600_000 + 30_000;
+  const minutes = /in about\s+(\d+)\s+minute/i.exec(text);
+  if (minutes) return Math.min(Number(minutes[1]), 120) * 60_000 + 30_000;
+  const seconds = /retry after\s+(\d+)|in about\s+(\d+)\s+second/i.exec(text);
+  if (seconds) return (Number(seconds[1] || seconds[2]) + 1) * 1000;
+  return res.status === 429 ? 60_000 : 3000 * (attempt + 1);
+}
+
+/* Один коммит на пачку книг: HF разрешает 128 коммитов в час на репозиторий,
+   поэтому по файлу на книгу 1000+ книг физически не загрузить. */
+async function uploadBooks(payloads) {
+  if (!payloads.length) return 0;
+  const lines = [
     JSON.stringify({
-      key: 'file',
-      value: { path: `catalog/${payload.id}.json`, encoding: 'base64', content },
-    }) +
-    '\n';
+      key: 'header',
+      value: { summary: `Разметка ${payloads.length} книг` },
+    }),
+  ];
+  for (const payload of payloads) {
+    lines.push(
+      JSON.stringify({
+        key: 'file',
+        value: {
+          path: `catalog/${payload.id}.json`,
+          encoding: 'base64',
+          content: Buffer.from(JSON.stringify(payload)).toString('base64'),
+        },
+      }),
+    );
+  }
+  const body = `${lines.join('\n')}\n`;
   let lastError = null;
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       const res = await fetch(`https://huggingface.co/api/datasets/${HF_REPO}/commit/main`, {
         method: 'POST',
@@ -362,21 +388,20 @@ async function uploadBook(payload) {
           'User-Agent': WORKER_UA,
         },
         body,
-        signal: AbortSignal.timeout(180_000),
+        signal: AbortSignal.timeout(300_000),
       });
       const text = await res.text();
-      if (res.ok) return;
+      if (res.ok) return payloads.length;
       lastError = new Error(`HF ${res.status}: ${text.slice(0, 200)}`);
       if (res.status === 401 || res.status === 403) break;
-      // 409 — параллельная задача успела создать коммит; 429 — слишком часто.
-      // Оба лечатся паузой и повтором, просто для 429 пауза длиннее.
-      const wait = res.status === 429 ? 8000 * (attempt + 1) : 2000 * (attempt + 1);
-      await sleep(wait + Math.random() * 1500);
+      const wait = retryDelayMs(res, text, attempt);
+      log(`HF занят (${res.status}) — пауза ${Math.round(wait / 1000)} с, потом повтор`);
+      await sleep(wait);
       continue;
     } catch (err) {
       lastError = err;
+      await sleep(3000 * (attempt + 1));
     }
-    await sleep(1500 * (attempt + 1));
   }
   throw lastError || new Error('HF не принял JSON');
 }
@@ -474,13 +499,12 @@ async function indexBook(id) {
       engine: VISION ? 'catalog-index-vision/1' : 'catalog-index/1',
       created_at: new Date().toISOString(),
     };
-    await uploadBook(payload);
     const kb = Math.round(Buffer.byteLength(JSON.stringify(payload)) / 1024);
     log(
-      `${id}: готово за ${Math.round((Date.now() - started) / 1000)} с — ${total} стр., ` +
+      `${id}: размечено за ${Math.round((Date.now() - started) / 1000)} с — ${total} стр., ` +
         `текст ${textPages + scanned}, меток ${finalIndex.length}, § ${paragraphs.length}, ${kb} КБ`,
     );
-    return true;
+    return payload;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -496,6 +520,24 @@ async function main() {
   const deadline = Date.now() + MAX_MINUTES * 60_000;
   let processed = 0;
   let skipped = 0;
+  let failed = 0;
+  const pending = [];
+  let pendingBytes = 0;
+
+  const flush = async () => {
+    if (!pending.length) return;
+    const batch = pending.splice(0, pending.length);
+    pendingBytes = 0;
+    try {
+      await uploadBooks(batch);
+      processed += batch.length;
+      log(`записано книг: ${batch.length}, всего ${processed}`);
+    } catch (err) {
+      failed += batch.length;
+      log(`не удалось записать ${batch.length} книг — ${String(err?.message || err).slice(0, 240)}`);
+    }
+  };
+
   for (const id of IDS) {
     if (Date.now() > deadline) {
       log('бюджет времени закончился — остальные книги подберёт следующая волна');
@@ -507,13 +549,20 @@ async function main() {
         skipped += 1;
         continue;
       }
-      if (await indexBook(id)) processed += 1;
+      const payload = await indexBook(id);
+      pending.push(payload);
+      pendingBytes += Buffer.byteLength(JSON.stringify(payload));
+      // Один коммит не должен разрастаться до сотен мегабайт: тяжёлые книги
+      // отправляем раньше, но всё равно пачкой, а не по файлу.
+      if (pendingBytes >= 12 * 1024 * 1024) await flush();
     } catch (err) {
       // Одна книга не должна ронять задачу: остальные в ней всё равно нужны.
       log(`${id}: ошибка — ${String(err?.message || err).slice(0, 240)}`);
     }
   }
-  log(`готово книг: ${processed}, уже было: ${skipped}`);
+  await flush();
+  log(`готово книг: ${processed}, уже было: ${skipped}, не записано: ${failed}`);
+  if (failed) process.exitCode = 1;
 }
 
 main().catch((err) => {

@@ -278,6 +278,28 @@ export default async function jobs(input, ctx) {
     return addCatalogBook(input?.book || input || {});
   }
 
+  // Регистрация пачкой: управляющий API ограничивает частоту, поэтому 1000 книг
+  // по одной через /run упираются в 429. Здесь одна HTTP-запись на десятки книг.
+  if (action === 'catalog-add-many') {
+    if (!system) throw new EndpointError('Только для воркера', { code: 'FORBIDDEN' });
+    const list = Array.isArray(input?.books) ? input.books.slice(0, 60) : [];
+    const created = [];
+    const updated = [];
+    const failed = [];
+    for (const book of list) {
+      try {
+        const res = await addCatalogBook(book || {});
+        (res?.created ? created : updated).push(String(book?.id || ''));
+      } catch (err) {
+        failed.push({
+          id: String(book?.id || ''),
+          error: String(err?.message || err).slice(0, 200),
+        });
+      }
+    }
+    return { created: created.length, updated: updated.length, failed };
+  }
+
   if (action === 'pending') {
     if (system) {
       return { books: await pendingBooks(), system: true };

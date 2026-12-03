@@ -11,11 +11,11 @@ on:
       chunk_size:
         description: 'Книг на одну задачу'
         required: false
-        default: '5'
+        default: '12'
       max_parallel:
         description: 'Сколько задач одновременно'
         required: false
-        default: '20'
+        default: '12'
       max_minutes:
         description: 'Бюджет времени одной задачи, минут'
         required: false
