@@ -234,14 +234,14 @@ jobs:
         run: |
           gh workflow run catalog-sync.yml -R "$GITHUB_REPOSITORY" || true
           gh workflow run catalog-manifest.yml -R "$GITHUB_REPOSITORY" || true
+          NEXT=$((GEN + 1))
+          echo "пауза $PAUSE с, чтобы адреса остыли"
+          sleep "$PAUSE"
           # Разметка идёт параллельно импорту, но без наложения запусков.
           ACTIVE=$(gh run list --workflow catalog-index.yml -R "$GITHUB_REPOSITORY" --limit 1 --json status --jq '.[0].status' || true)
           if [ "$ACTIVE" != "in_progress" ] && [ "$ACTIVE" != "queued" ] && [ "$ACTIVE" != "waiting" ]; then
             gh workflow run catalog-index.yml -R "$GITHUB_REPOSITORY" -f chunk_size=8 -f max_parallel=20 -f max_minutes=300 -f ocr_jobs=4 || true
           fi
-          NEXT=$((GEN + 1))
-          echo "пауза $PAUSE с, чтобы адреса остыли"
-          sleep "$PAUSE"
           gh workflow run catalog-batch.yml \
             -R "$GITHUB_REPOSITORY" \
             -f chunk_size="$CHUNK" \
