@@ -1,0 +1,38 @@
+name: Catalog manifest
+
+# Обновляет список книг на сайте: берёт манифест, оставляет загруженные
+# в Hugging Face и коммитит server/src/catalog-manifest.ts в репозиторий
+# сайта. Запускается после каждой волны импорта и по расписанию.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */3 * * *'
+
+concurrency:
+  group: catalog-manifest
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Собрать каталог сайта
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+          SPISHI_TOKEN: ${{ secrets.SPISHI_TOKEN }}
+          SPISHI_REPO: ${{ vars.SPISHI_REPO || 'gentlemen201228-cloud/uchilkin' }}
+          SPISHI_BRANCH: ${{ vars.SPISHI_BRANCH || 'main' }}
+        run: node tools/catalog-manifest/index.mjs
