@@ -129,6 +129,38 @@ src, out = sys.argv[1], sys.argv[2]
 # У одной страницы может быть несколько картинок: логотип, колонтитул,
 # собственно скан. Группируем по книге и берём самый крупный подходящий
 # фрагмент — обычно это и есть обложка.
+def looks_like_cover(im):
+    # Обложка — цветная или залитая фоном до краёв. Титульный лист, оглавление
+    # и разворот с текстом почти белые по краям и почти без цвета, поэтому
+    # для них оставляем прежнюю миниатюру с источника.
+    small = im.copy()
+    small.thumbnail((300, 420))
+    w, h = small.size
+    px = small.load()
+    bw = max(2, int(w * 0.06))
+    bh = max(2, int(h * 0.06))
+    nonwhite = total = 0
+    for y in range(h):
+        if y < bh or y >= h - bh:
+            xs = range(w)
+        else:
+            xs = list(range(bw)) + list(range(w - bw, w))
+        for x in xs:
+            r, g, b = px[x, y]
+            total += 1
+            if not (r > 235 and g > 235 and b > 235):
+                nonwhite += 1
+    border = nonwhite / max(1, total)
+    colorful = sampled = 0
+    for y in range(0, h, 2):
+        for x in range(0, w, 2):
+            r, g, b = px[x, y]
+            sampled += 1
+            if max(r, g, b) - min(r, g, b) > 45 and max(r, g, b) > 70:
+                colorful += 1
+    color = colorful / max(1, sampled)
+    return color >= 0.03 or border >= 0.30
+
 groups = defaultdict(list)
 for name in sorted(os.listdir(src)):
     p = os.path.join(src, name)
@@ -154,6 +186,8 @@ for ident, paths in sorted(groups.items()):
         stat = ImageStat.Stat(gray)
         mean, dev = stat.mean[0], stat.stddev[0]
         if dev < 6 or mean < 45 or (mean > 235 and dev < 12):
+            continue
+        if not looks_like_cover(im):
             continue
         area = w * h
         if best is None or area > best[0]:
