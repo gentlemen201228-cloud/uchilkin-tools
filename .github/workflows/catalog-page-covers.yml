@@ -47,6 +47,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Hub client
+        run: npm install --omit=dev --no-audit --no-fund
+
       - name: Pillow
         run: python3 -m pip install --quiet --disable-pip-version-check pillow
 

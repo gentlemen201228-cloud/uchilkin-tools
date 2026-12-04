@@ -19,6 +19,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fetchPdfFile } from './lib/pdf-page.mjs';
+import { uploadFiles } from '@huggingface/hub';
 
 const HF_REPO = String(process.env.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog').trim();
 const HF_TOKEN = String(process.env.HF_TOKEN || '').trim();
@@ -161,67 +162,39 @@ for name in sorted(os.listdir(src)):
 }
 
 async function uploadBatch(files, marker) {
-  const lines = [
-    JSON.stringify({
-      key: 'header',
-      value: { summary: `Обложки со страниц PDF: ${files.length} шт.` },
-    }),
-  ];
-  for (const file of files) {
-    lines.push(
-      JSON.stringify({
-        key: 'file',
-        value: {
-          path: `catalog/covers/${path.basename(file)}`,
-          encoding: 'base64',
-          content: fs.readFileSync(file).toString('base64'),
-        },
-      }),
-    );
-  }
-  lines.push(
-    JSON.stringify({
-      key: 'file',
-      value: {
-        path: 'catalog/page-covers.json',
-        encoding: 'base64',
-        content: Buffer.from(JSON.stringify(marker)).toString('base64'),
-      },
-    }),
-  );
-  const body = `${lines.join('\n')}\n`;
+  const payload = files.map((file) => ({
+    path: `catalog/covers/${path.basename(file)}`,
+    content: fs.readFileSync(file),
+  }));
+  payload.push({
+    path: 'catalog/page-covers.json',
+    content: Buffer.from(JSON.stringify(marker)),
+  });
+
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    let res;
     try {
-      res = await fetch(`https://huggingface.co/api/datasets/${HF_REPO}/commit/main`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${HF_TOKEN}`,
-          'Content-Type': 'application/x-ndjson',
-          'User-Agent': 'uchilkin-page-covers/1',
-        },
-        body,
-        signal: AbortSignal.timeout(300_000),
+      // Через @huggingface/hub, а не сырой commit: датасет требует Xet для
+      // бинарных файлов, и обычный NDJSON-коммит HF отклоняет с 400.
+      await uploadFiles({
+        repo: { type: 'dataset', name: HF_REPO },
+        accessToken: HF_TOKEN,
+        files: payload,
+        commitTitle: `Обложки со страниц PDF: ${files.length} шт.`,
+        branch: 'main',
+        useXet: true,
       });
+      return;
     } catch (err) {
-      log(`HF не ответил (${String(err?.message || err).slice(0, 80)}) — повтор`);
-      await sleep(15_000);
-      continue;
+      const status = Number(err?.statusCode) || 0;
+      if (status >= 400 && status < 500 && status !== 429) {
+        throw new Error(`HF ${status}: ${String(err?.message || err).slice(0, 400)}`);
+      }
+      const wait = Math.min(240_000, 10_000 * 2 ** attempt);
+      log(
+        `HF занят (${status || String(err?.message || err).slice(0, 60)}) — пауза ${Math.round(wait / 1000)} с`,
+      );
+      await sleep(wait);
     }
-    const text = await res.text();
-    if (res.ok) return;
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(`HF ${res.status}: ${text.slice(0, 150)}`);
-    }
-    // 400 — ошибка в самом коммите (например, битый base64), повторять
-    // её бессмысленно: восемь пауз по четыре минуты только тянут запуск.
-    if (res.status !== 429 && res.status < 500) {
-      throw new Error(`HF ${res.status}: ${text.slice(0, 400)}`);
-    }
-    const header = Number(res.headers.get('retry-after')) || 0;
-    const wait = Math.min(240_000, header ? header * 1000 + 5000 : 10_000 * 2 ** attempt);
-    log(`HF занят (${res.status}) — пауза ${Math.round(wait / 1000)} с`);
-    await sleep(wait);
   }
   throw new Error('HF не принял обложки');
 }
