@@ -243,6 +243,15 @@ async function downloadPdf(url, dest, from = '') {
         throw new Error('источник отдал не PDF');
       }
       if (bytes.length > MAX_PDF_BYTES) throw new Error(`слишком большой файл: ${bytes.length} байт`);
+      // Источник под нагрузкой обрывает ответ, но отдаёт 200: файл начинается
+      // с %PDF и выглядит целым, хотя внутри только первые килобайты. Такой
+      // PDF потом не открывается и не размечается, поэтому не сохраняем его.
+      if (length && bytes.length < length) {
+        throw new Error(`файл скачался не полностью: ${bytes.length} из ${length} байт`);
+      }
+      if (!bytes.subarray(Math.max(0, bytes.length - 4096)).includes('%%EOF')) {
+        throw new Error('файл скачался не полностью: нет конца PDF');
+      }
       fs.writeFileSync(dest, bytes);
       return bytes.length;
     } catch (err) {
