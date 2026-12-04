@@ -1,0 +1,29 @@
+name: Catalog retry after block
+
+# Источник so.11klasov.net блокирует адрес после массовых скачиваний и
+# сам снимает блокировку через трое суток. Эта волна запускается после
+# снятия и добирает книги, которых ещё нет в датасете. Лишний запуск
+# безвреден: импорт пропускает всё, что уже лежит в HF.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 7 12 *'
+    - cron: '0 3 8 12 *'
+    - cron: '0 3 9 12 *'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Запустить волну импорта
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run catalog-batch.yml -R "$GITHUB_REPOSITORY" \
+            -f chunk_size=6 -f jobs=80 -f max_parallel=16 -f delay=1 \
+            -f from=source -f generation=0 -f pause=1500 -f max_bytes=60000000
