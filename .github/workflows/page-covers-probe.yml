@@ -24,7 +24,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           CATALOG_WORKER: ${{ vars.CATALOG_WORKER || 'https://catalog.uchilkin.online' }}
-          LIMIT: '2'
+          LIMIT: '10'
         run: |
           set -x
           timeout 240 node tools/catalog-page-covers/index.mjs || echo "exit=$?"
