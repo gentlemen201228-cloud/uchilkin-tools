@@ -83,7 +83,7 @@ function render(books) {
   for (const { b, popular, year } of rows) {
     const author = String(b.authors || '').trim() || String(b.title || '').split(' - ')[1]?.trim() || '';
     const cover = b.id
-      ? `https://catalog.uchilkin.online/covers/${encodeURIComponent(b.id)}.jpg?v=2`
+      ? `https://catalog.uchilkin.online/covers/${encodeURIComponent(b.id)}.jpg?v=3`
       : b.cover || '';
     lines.push(
       `  { id: ${q(b.id)}, subject: ${q(b.subject)}, grade: ${Number(b.grade) || 0}, title: ${q(b.title)}, author: ${q(author)}, year: ${year || 'null'}, popular: ${popular}, cover_url: ${q(cover)}, pages: 0 },`,
