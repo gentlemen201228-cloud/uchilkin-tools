@@ -9,12 +9,23 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Worker Range
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pillow
+        run: python3 -m pip install --quiet --disable-pip-version-check pillow
+      - name: Dry run
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+          CATALOG_WORKER: ${{ vars.CATALOG_WORKER || 'https://catalog.uchilkin.online' }}
+          LIMIT: '2'
+          DRY_RUN: 'true'
         run: |
           set -x
-          time curl -sS -m 40 -o /tmp/head.bin -w "http=%{http_code} size=%{size_download}\n" -H "Range: bytes=0-1023" https://catalog.uchilkin.online/catalog/so-101.pdf || true
-          ls -l /tmp/head.bin || true
-          time curl -sS -m 40 -o /tmp/tail.bin -w "http=%{http_code} size=%{size_download}\n" -H "Range: bytes=-1024" https://catalog.uchilkin.online/catalog/so-101.pdf || true
-          ls -l /tmp/tail.bin || true
+          timeout 240 node tools/catalog-page-covers/index.mjs || echo "exit=$?"
