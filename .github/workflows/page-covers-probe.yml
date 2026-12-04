@@ -1,0 +1,20 @@
+name: Page covers probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Worker Range
+        run: |
+          set -x
+          time curl -sS -m 40 -o /tmp/head.bin -w "http=%{http_code} size=%{size_download}\n" -H "Range: bytes=0-1023" https://catalog.uchilkin.online/catalog/so-101.pdf || true
+          ls -l /tmp/head.bin || true
+          time curl -sS -m 40 -o /tmp/tail.bin -w "http=%{http_code} size=%{size_download}\n" -H "Range: bytes=-1024" https://catalog.uchilkin.online/catalog/so-101.pdf || true
+          ls -l /tmp/tail.bin || true
