@@ -9926,11 +9926,12 @@
   "id": "so-3356",
   "subject": "Русский язык",
   "grade": 1,
-  "title": "Азбука. 1 класс. В 2 частях - Горецкий В.Г. и др.",
+  "title": "Азбука. 1 класс. Учебник. В 2 частях. Часть 1 - Горецкий В.Г. и др.",
   "authors": "Горецкий В.Г. и др.",
   "year": 2023,
-  "cover": "https://so.11klasov.net/uploads/mini/full/30/c059c43201c0fa0047dc47f78dcc6b.jpg",
-  "source": "https://so.11klasov.net/3356-azbuka-1-klass-v-2-chastyah-goreckiy-vg-i-dr.html"
+  "cover": "",
+  "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Azbuka_1_klass_1_chast_.pdf",
+  "publisher": "Просвещение"
  },
  {
   "id": "so-643",
@@ -10086,11 +10087,12 @@
   "id": "so-14153",
   "subject": "Английский язык",
   "grade": 5,
-  "title": "Английский в фокусе 5 класс. Spotlight. Student's book - Ваулина Ю.Е., Дули Дженни, Подоляко О.Е., Эванс В.",
-  "authors": "Ваулина Ю.Е., Дули Дженни, Подоляко О.Е., Эванс В.",
+  "title": "Английский в фокусе. 5 класс. Spotlight. Student's Book - Ваулина Ю.Е., Дули Д., Подоляко О.Е., Эванс В.",
+  "authors": "Ваулина Ю.Е., Дули Д., Подоляко О.Е., Эванс В.",
   "year": 2023,
-  "cover": "https://so.11klasov.net/uploads/mini/full/32/ebd42184e6686b917961f12422415e.jpg",
-  "source": "https://so.11klasov.net/14153-anglijskij-jazyk-5-klass-spotlight-5-jue-vaulina-dzh-duli-oe-podoljako-v-jevans.html"
+  "cover": "",
+  "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Angliyskiy_yazyk_5_klass.pdf",
+  "publisher": "Просвещение"
  },
  {
   "id": "so-212",
@@ -12336,11 +12338,12 @@
   "id": "so-7425",
   "subject": "Окружающий мир",
   "grade": 4,
-  "title": "Окружающий мир. 4 класс. В 2 частях - Плешаков А.А., Крючкова Е.А.",
+  "title": "Окружающий мир. 4 класс. Учебник. В 2 частях. Часть 1 - Плешаков А.А., Крючкова Е.А.",
   "authors": "Плешаков А.А., Крючкова Е.А.",
-  "year": 0,
-  "cover": "https://so.11klasov.net/uploads/mini/full/ab/b566f4b0148831ef8418eab570fe0c.jpg",
-  "source": "https://so.11klasov.net/7425-okruzhajuschij-mir-4-klass-v-2-chastjah-pleshakov-aa-krjuchkova-ea.html"
+  "year": 2023,
+  "cover": "",
+  "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Okruzhayuschiy_mir_4_klass_1_chast_.pdf",
+  "publisher": "Просвещение"
  },
  {
   "id": "so-17110",
@@ -28823,5 +28826,27 @@
   "publisher": "Просвещение",
   "cover": "https://so.11klasov.net/uploads/mini/full/a1/2c8aea53cb5d2ce0450687b58afd00.jpg",
   "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Literatura_8_klass_2_chast_.pdf"
+ },
+ {
+  "id": "so-3356-2",
+  "subject": "Русский язык",
+  "grade": 1,
+  "title": "Азбука. 1 класс. Учебник. В 2 частях. Часть 2 - Горецкий В.Г. и др.",
+  "authors": "Горецкий В.Г. и др.",
+  "year": 2023,
+  "publisher": "Просвещение",
+  "cover": "",
+  "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Azbuka_1_klass_2_chast_.pdf"
+ },
+ {
+  "id": "so-7425-2",
+  "subject": "Окружающий мир",
+  "grade": 4,
+  "title": "Окружающий мир. 4 класс. Учебник. В 2 частях. Часть 2 - Плешаков А.А., Крючкова Е.А.",
+  "authors": "Плешаков А.А., Крючкова Е.А.",
+  "year": 2023,
+  "publisher": "Просвещение",
+  "cover": "",
+  "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Okruzhayuschiy_mir_4_klass_2_chast_.pdf"
  }
 ]
