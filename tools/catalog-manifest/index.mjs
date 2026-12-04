@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { isPopularBook } from '../catalog-import/popular.mjs';
 
 const HF_REPO = String(process.env.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog').trim();
 const HF_TOKEN = String(process.env.HF_TOKEN || '').trim();
@@ -57,19 +58,35 @@ function render(books) {
     '  grade: number;',
     '  title: string;',
     '  author: string;',
+    '  year: number | null;',
+    '  popular: number;',
     '  cover_url: string;',
     '  pages: number;',
     '}',
     '',
     'export const CATALOG_MANIFEST: CatalogManifestBook[] = [',
   ];
-  for (const b of books) {
+  // Тот же порядок, что в боте: популярные авторские линии, затем свежие
+  // издания, затем по названию.
+  const rows = books
+    .map((b) => ({
+      b,
+      popular: isPopularBook(b),
+      year: Number(b.year) || 0,
+    }))
+    .sort(
+      (a, z) =>
+        z.popular - a.popular ||
+        z.year - a.year ||
+        String(a.b.title || '').localeCompare(String(z.b.title || ''), 'ru'),
+    );
+  for (const { b, popular, year } of rows) {
     const author = String(b.authors || '').trim() || String(b.title || '').split(' - ')[1]?.trim() || '';
     const cover = b.id
       ? `https://catalog.uchilkin.online/covers/${encodeURIComponent(b.id)}.jpg?v=2`
       : b.cover || '';
     lines.push(
-      `  { id: ${q(b.id)}, subject: ${q(b.subject)}, grade: ${Number(b.grade) || 0}, title: ${q(b.title)}, author: ${q(author)}, cover_url: ${q(cover)}, pages: 0 },`,
+      `  { id: ${q(b.id)}, subject: ${q(b.subject)}, grade: ${Number(b.grade) || 0}, title: ${q(b.title)}, author: ${q(author)}, year: ${year || 'null'}, popular: ${popular}, cover_url: ${q(cover)}, pages: 0 },`,
     );
   }
   lines.push('];', '');

@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPopularBook } from './popular.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -598,20 +599,6 @@ async function syncCatalog(args) {
 
   // Популярные авторские линии: так же, как на сайте, поднимаем их в начало
   // списка. Остальные сортируются по году издания.
-  const POPULAR_AUTHORS = [
-    'Макарычев', 'Мордкович', 'Алимов', 'Колмогоров', 'Атанасян', 'Мерзляк', 'Виленкин',
-    'Никольский', 'Ладыженская', 'Баранов', 'Разумовская', 'Львова', 'Канакина', 'Климанова',
-    'Горецкий', 'Коровина', 'Курдюмов', 'Перышкин', 'Мякишев', 'Генденштейн', 'Габриелян',
-    'Рудзитис', 'Фельдман', 'Пасечник', 'Каменский', 'Пономарёва', 'Пономарева', 'Босова',
-    'Семакин', 'Поляков К.Ю.', 'Боголюбов', 'Данилов', 'Косулина', 'Юдовская', 'Агибалова',
-    'Арсентьев', 'Торкунов', 'Алексеев А.И.', 'Баринова', 'Дронов', 'Герасимова', 'Еремин',
-    'Быкова', 'Дули', 'Афанасьева', 'Михеева', 'Биболетова', 'Верещагина', 'Комарова',
-    'Spotlight', 'Смирнов А.Т.', 'Хренников',
-  ];
-  const isPopular = (row) => {
-    const haystack = `${row.authors || ''} ${row.title || ''}`;
-    return POPULAR_AUTHORS.some((author) => haystack.includes(author)) ? 1 : 0;
-  };
 
   const books = all
     .filter((row) => sizes.has(row.id))
@@ -623,7 +610,7 @@ async function syncCatalog(args) {
       author: authorsOf(row),
       publisher: 'so.11klasov.net',
       year: Number(row.year) || null,
-      popular: isPopular(row),
+      popular: isPopularBook(row),
       cover_url: row.cover || '',
       source_url: row.source || '',
       hf_path: `catalog/${row.id}.pdf`,
