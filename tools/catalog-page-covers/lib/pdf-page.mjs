@@ -678,6 +678,12 @@ class PdfFile {
     if (!stream) return null;
     const { dict, raw } = stream;
     const filters = filterTypes(dict);
+    // JPEG 2000 (JPX) браузер и Telegram не понимают, но Pillow в Actions
+    // декодирует его в обычный JPEG. Отдаём сырые байты, решение — за вызывающим.
+    if (filters.includes('JPXDecode')) {
+      const jpx = filters.includes('FlateDecode') ? decompress(raw) : raw;
+      return `data:image/jp2;base64,${encodeBase64(jpx)}`;
+    }
     if (filters.includes('DCTDecode')) {
       const jpeg = filters.includes('FlateDecode') ? decompress(raw) : raw;
       if (!isPageJpeg(jpeg)) return null;

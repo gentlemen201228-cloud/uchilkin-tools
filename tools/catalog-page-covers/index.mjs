@@ -101,7 +101,6 @@ async function listPdfs() {
 
 async function readMarker() {
   const empty = { done: [], failed: [] };
-  if (FORCE) return empty;
   const res = await hfFetch(
     `https://huggingface.co/datasets/${HF_REPO}/resolve/main/catalog/page-covers.json`,
     { headers: { Authorization: `Bearer ${HF_TOKEN}` } },
@@ -121,7 +120,9 @@ async function readMarker() {
 function convertBatch(srcDir, outDir) {
   const py = `
 import os, sys
-from PIL import Image
+from PIL import Image, ImageFile
+# Часть сканов — JPEG 2000 с обрезанным хвостом: Pillow иначе откажется.
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 src, out = sys.argv[1], sys.argv[2]
 for name in sorted(os.listdir(src)):
     p = os.path.join(src, name)
@@ -161,6 +162,8 @@ for name in sorted(os.listdir(src)):
   return { done, skipped };
 }
 
+/** Обложки и маркер одним коммитом. Маркер дополняется, а не заменяется:
+    повторный прогон по IDS не должен терять уже готовые книги. */
 async function uploadBatch(files, marker) {
   // uploadFiles ждёт Blob (не Buffer): иначе HF отвечает
   // «op.content should be a Blob».
@@ -168,9 +171,12 @@ async function uploadBatch(files, marker) {
     path: `catalog/covers/${path.basename(file)}`,
     content: new Blob([fs.readFileSync(file)], { type: 'image/jpeg' }),
   }));
+  const done = [...new Set(marker.done)];
+  const doneSet = new Set(done);
+  const failed = [...new Set(marker.failed)].filter((id) => !doneSet.has(id));
   payload.push({
     path: 'catalog/page-covers.json',
-    content: new Blob([JSON.stringify(marker)], { type: 'application/json' }),
+    content: new Blob([JSON.stringify({ done, failed })], { type: 'application/json' }),
   });
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
