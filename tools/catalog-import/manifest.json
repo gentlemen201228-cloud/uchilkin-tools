@@ -28801,5 +28801,27 @@
   "year": 1962,
   "cover": "https://so.11klasov.net/uploads/mini/full/b7/6caa5deef3997eac83ceca455890c5.jpg",
   "source": "https://so.11klasov.net/6179-bukvar-redozubov-sp-i-dr.html"
+ },
+ {
+  "id": "so-460",
+  "subject": "Литература",
+  "grade": 8,
+  "title": "Литература. 8 класс. Учебник. В 2 частях. Часть 1 - Коровина В.Я., Журавлев В.П., Коровин В.И.",
+  "authors": "Коровина В.Я., Журавлев В.П., Коровин В.И.",
+  "year": 2023,
+  "publisher": "Просвещение",
+  "cover": "https://so.11klasov.net/uploads/mini/full/a1/2c8aea53cb5d2ce0450687b58afd00.jpg",
+  "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Literatura_8_klass_1_chast_.pdf"
+ },
+ {
+  "id": "so-460-2",
+  "subject": "Литература",
+  "grade": 8,
+  "title": "Литература. 8 класс. Учебник. В 2 частях. Часть 2 - Коровина В.Я., Журавлев В.П., Коровин В.И.",
+  "authors": "Коровина В.Я., Журавлев В.П., Коровин В.И.",
+  "year": 2023,
+  "publisher": "Просвещение",
+  "cover": "https://so.11klasov.net/uploads/mini/full/a1/2c8aea53cb5d2ce0450687b58afd00.jpg",
+  "source": "https://maoush12.gosuslugi.ru/netcat_files/115/2896/Literatura_8_klass_2_chast_.pdf"
  }
 ]

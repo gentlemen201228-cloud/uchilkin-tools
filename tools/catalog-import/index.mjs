@@ -775,7 +775,7 @@ async function main() {
             grade: row.grade,
             title: cleanTitle(row.title),
             author: authorsOf(row),
-            publisher: 'so.11klasov.net',
+            publisher: String(row.publisher || 'so.11klasov.net'),
             cover_url: row.cover || '',
             source_url: row.source || '',
             hf_path: hfPath,
