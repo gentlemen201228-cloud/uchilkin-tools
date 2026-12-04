@@ -18,6 +18,8 @@ const HF_TOKEN = String(process.env.HF_TOKEN || '').trim();
 const SPISHI_REPO = String(process.env.SPISHI_REPO || 'gentlemen201228-cloud/uchilkin').trim();
 const SPISHI_TOKEN = String(process.env.SPISHI_TOKEN || '').trim();
 const SPISHI_BRANCH = String(process.env.SPISHI_BRANCH || 'main').trim();
+// Локальная копия сайта: записать файл без git-пуша (удобно с устройства).
+const SPISHI_DIR = String(process.env.SPISHI_DIR || '').trim();
 
 const q = (value) => JSON.stringify(String(value ?? ''));
 
@@ -64,7 +66,7 @@ function render(books) {
   for (const b of books) {
     const author = String(b.authors || '').trim() || String(b.title || '').split(' - ')[1]?.trim() || '';
     const cover = b.id
-      ? `https://catalog.uchilkin.online/covers/${encodeURIComponent(b.id)}.jpg`
+      ? `https://catalog.uchilkin.online/covers/${encodeURIComponent(b.id)}.jpg?v=2`
       : b.cover || '';
     lines.push(
       `  { id: ${q(b.id)}, subject: ${q(b.subject)}, grade: ${Number(b.grade) || 0}, title: ${q(b.title)}, author: ${q(author)}, cover_url: ${q(cover)}, pages: 0 },`,
@@ -80,12 +82,25 @@ function git(args, cwd) {
 
 async function main() {
   if (!HF_TOKEN) throw new Error('нет HF_TOKEN');
-  if (!SPISHI_TOKEN) throw new Error('нет SPISHI_TOKEN');
+  if (!SPISHI_TOKEN && !SPISHI_DIR) throw new Error('нет SPISHI_TOKEN');
 
   const manifest = JSON.parse(fs.readFileSync('tools/catalog-import/manifest.json', 'utf8'));
   const have = await hfBooks();
   const books = manifest.filter((b) => have.has(b.id));
   log(`в манифесте: ${manifest.length}, в HF: ${have.size}, в каталоге сайта: ${books.length}`);
+
+  if (SPISHI_DIR) {
+    const out = path.join(SPISHI_DIR, 'server/src/catalog-manifest.ts');
+    const next = render(books);
+    const prev = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
+    if (prev === next) {
+      log('каталог сайта уже актуален');
+      return;
+    }
+    fs.writeFileSync(out, next);
+    log(`каталог записан: ${out} (${books.length} книг)`);
+    return;
+  }
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-site-'));
   const repoDir = path.join(work, 'site');
