@@ -121,7 +121,7 @@ function convertBatch(srcDir, outDir) {
   const py = `
 import os, sys
 from collections import defaultdict
-from PIL import Image, ImageFile, ImageStat
+from PIL import Image, ImageFile, ImageFilter, ImageStat
 # Часть сканов — JPEG 2000 с обрезанным хвостом: Pillow иначе откажется.
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 src, out = sys.argv[1], sys.argv[2]
@@ -159,7 +159,14 @@ def looks_like_cover(im):
             if max(r, g, b) - min(r, g, b) > 45 and max(r, g, b) > 70:
                 colorful += 1
     color = colorful / max(1, sampled)
-    return color >= 0.03 or border >= 0.30
+    if color < 0.03 and border < 0.30:
+        return False
+    # Фотография экрана или ровный градиент без текста: мало резких границ.
+    gray = small.convert('L')
+    edges = gray.filter(ImageFilter.FIND_EDGES)
+    edge_px = list(edges.getdata())
+    edge = sum(1 for v in edge_px if v > 50) / max(1, len(edge_px))
+    return edge >= 0.03
 
 groups = defaultdict(list)
 for name in sorted(os.listdir(src)):
