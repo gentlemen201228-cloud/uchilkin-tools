@@ -1,0 +1,62 @@
+name: Catalog page covers
+
+# Обложки из первой страницы PDF: вместо миниатюр 186×250 берём саму страницу
+# учебника, сжимаем в 700×1000 и кладём в приватный HF (catalog/covers/<id>.jpg).
+# Книги со скриншотом/ландшафтной первой страницей пропускаются — у них
+# остаётся прежняя обложка.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Сколько книг за запуск (0 — все оставшиеся)'
+        required: false
+        default: '500'
+      ids:
+        description: 'Конкретные id через запятую'
+        required: false
+        default: ''
+      force:
+        description: 'Перезаписать уже обработанные (true/false)'
+        required: false
+        default: 'false'
+      batch:
+        description: 'Книг в одном коммите HF (по умолчанию 40)'
+        required: false
+        default: '40'
+  schedule:
+    # Догоняем каталог порциями: лимит коммитов HF общий с импортом.
+    - cron: '30 4 * * *'
+
+concurrency:
+  group: catalog-page-covers
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  covers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Pillow
+        run: python3 -m pip install --quiet --disable-pip-version-check pillow
+
+      - name: Обложки со страниц PDF
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
+          CATALOG_WORKER: ${{ vars.CATALOG_WORKER || 'https://catalog.uchilkin.online' }}
+          LIMIT: ${{ inputs.limit || '500' }}
+          IDS: ${{ inputs.ids || '' }}
+          FORCE: ${{ inputs.force || 'false' }}
+          BATCH: ${{ inputs.batch || '40' }}
+        run: node tools/catalog-page-covers/index.mjs
