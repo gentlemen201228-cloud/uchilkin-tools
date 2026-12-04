@@ -162,13 +162,15 @@ for name in sorted(os.listdir(src)):
 }
 
 async function uploadBatch(files, marker) {
+  // uploadFiles ждёт Blob (не Buffer): иначе HF отвечает
+  // «op.content should be a Blob».
   const payload = files.map((file) => ({
     path: `catalog/covers/${path.basename(file)}`,
-    content: fs.readFileSync(file),
+    content: new Blob([fs.readFileSync(file)], { type: 'image/jpeg' }),
   }));
   payload.push({
     path: 'catalog/page-covers.json',
-    content: Buffer.from(JSON.stringify(marker)),
+    content: new Blob([JSON.stringify(marker)], { type: 'application/json' }),
   });
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -186,9 +188,11 @@ async function uploadBatch(files, marker) {
       return;
     } catch (err) {
       const status = Number(err?.statusCode) || 0;
-      if (status >= 400 && status < 500 && status !== 429) {
-        throw new Error(`HF ${status}: ${String(err?.message || err).slice(0, 400)}`);
-      }
+      const message = String(err?.message || err);
+      // Ошибка самого запроса (не сеть и не лимит) повтором не лечится.
+      const fatal = (status >= 400 && status < 500 && status !== 429) ||
+        /Precondition failed|should be a Blob|invalid|Unauthorized/i.test(message);
+      if (fatal) throw new Error(`HF ${status || ''}: ${message.slice(0, 400)}`);
       const wait = Math.min(240_000, 10_000 * 2 ** attempt);
       log(
         `HF занят (${status || String(err?.message || err).slice(0, 60)}) — пауза ${Math.round(wait / 1000)} с`,
