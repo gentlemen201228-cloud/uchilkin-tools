@@ -10,7 +10,7 @@ on:
       limit:
         description: 'Сколько книг за запуск (0 — все оставшиеся)'
         required: false
-        default: '500'
+        default: '700'
       ids:
         description: 'Конкретные id через запятую'
         required: false
@@ -25,7 +25,9 @@ on:
         default: '40'
   schedule:
     # Догоняем каталог порциями: лимит коммитов HF общий с импортом.
+    # Импорт уже завершён, поэтому берём по 700 книг дважды в сутки.
     - cron: '30 4 * * *'
+    - cron: '30 16 * * *'
 
 concurrency:
   group: catalog-page-covers
@@ -58,7 +60,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_CATALOG_REPO: ${{ vars.HF_CATALOG_REPO || 'Boris20128/uchilkin-catalog' }}
           CATALOG_WORKER: ${{ vars.CATALOG_WORKER || 'https://catalog.uchilkin.online' }}
-          LIMIT: ${{ inputs.limit || '500' }}
+          LIMIT: ${{ inputs.limit || '700' }}
           IDS: ${{ inputs.ids || '' }}
           FORCE: ${{ inputs.force || 'false' }}
           BATCH: ${{ inputs.batch || '40' }}
