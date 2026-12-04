@@ -641,6 +641,25 @@ class PdfFile {
       const rows = packedRows(data, height, rowBytes);
       return pngBilevel(rows, width, height, decodeReversed(dict));
     }
+    // 2 и 4 бита на пиксель (старые серые сканы): растягиваем в 8 бит.
+    if ((bpc === 2 || bpc === 4) && channels === 1) {
+      const rowBytes = Math.ceil((width * bpc) / 8);
+      if (predictor >= 10) data = applyPredictor(data, predictor, rowBytes);
+      const rows = [];
+      const max = (1 << bpc) - 1;
+      for (let y = 0; y < height; y += 1) {
+        const row = new Uint8Array(width);
+        for (let x = 0; x < width; x += 1) {
+          const bit = x * bpc;
+          const at = y * rowBytes + (bit >> 3);
+          const shift = 8 - bpc - (bit & 7);
+          const value = at < data.length ? (data[at] >> shift) & max : 0;
+          row[x] = Math.round((value * 255) / max);
+        }
+        rows.push(row);
+      }
+      return encodePng(width, height, 8, 0, rows);
+    }
     if (bpc === 8) {
       const rowBytes = width * channels;
       if (predictor === 2) data = applyTiffPredictor(data, rowBytes, height, channels);

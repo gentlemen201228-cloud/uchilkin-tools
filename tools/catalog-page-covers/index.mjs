@@ -120,24 +120,42 @@ async function readMarker() {
 function convertBatch(srcDir, outDir) {
   const py = `
 import os, sys
+from collections import defaultdict
 from PIL import Image, ImageFile
 # Часть сканов — JPEG 2000 с обрезанным хвостом: Pillow иначе откажется.
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 src, out = sys.argv[1], sys.argv[2]
+
+# У одной страницы может быть несколько картинок: логотип, колонтитул,
+# собственно скан. Группируем по книге и берём самый крупный подходящий
+# фрагмент — обычно это и есть обложка.
+groups = defaultdict(list)
 for name in sorted(os.listdir(src)):
     p = os.path.join(src, name)
-    if not os.path.isfile(p):
-        continue
-    ident = os.path.splitext(name)[0]
-    try:
-        im = Image.open(p)
-        im.load()
-        w, h = im.size
+    if os.path.isfile(p):
+        groups[name.split('__')[0].rsplit('.', 1)[0]].append(p)
+
+for ident, paths in sorted(groups.items()):
+    best = None
+    for p in paths:
+        try:
+            im = Image.open(p)
+            im.load()
+            w, h = im.size
+        except Exception:
+            continue
         # Обложка — вертикальная картинка. Ландшафтные сканы, скриншоты
         # просмотрщика и слишком мелкие страницы оставляем со старой обложкой.
         if h < 400 or w < 260 or not (0.5 <= w / h <= 0.95):
-            print('skip', ident, f'{w}x{h}')
             continue
+        area = w * h
+        if best is None or area > best[0]:
+            best = (area, im, w, h)
+    if best is None:
+        print('skip', ident)
+        continue
+    _, im, w, h = best
+    try:
         if im.mode in ('RGBA', 'LA', 'P'):
             bg = Image.new('RGB', im.size, (255, 255, 255))
             im = im.convert('RGBA')
@@ -157,7 +175,10 @@ for name in sorted(os.listdir(src)):
   for (const line of text.split('\n')) {
     const parts = line.trim().split(/\s+/);
     if (parts[0] === 'ok') done.push(parts[1]);
-    else if (parts[0] === 'skip') skipped.push(parts[1]);
+    else if (parts[0] === 'skip') {
+      skipped.push(parts[1]);
+      log(`пропуск ${line.trim().slice(0, 120)}`);
+    }
   }
   return { done, skipped };
 }
@@ -249,19 +270,31 @@ async function main() {
             log(`${id}: PDF не открылся — оставляю на следующий запуск`);
             continue;
           }
-          const dataUrl = await withTimeout(file.pageDataUrl(1), 60_000, id);
-          if (!dataUrl) {
-            // Картинки на первой странице нет (JPX/шифрование): старая обложка.
+          // На странице бывает несколько XObject: логотип, колонтитул, скан.
+          // Сохраняем все подходящие — Pillow выберет самый крупный.
+          const refs = await withTimeout(file.pageImageRefs(1), 90_000, id);
+          let saved = 0;
+          for (const [index, ref] of refs.entries()) {
+            try {
+              const dataUrl = await withTimeout(file.imageDataUrl(ref), 60_000, id);
+              if (!dataUrl) continue;
+              fs.writeFileSync(
+                path.join(src, `${id}__${index}.img`),
+                Buffer.from(dataUrl.replace(/^data:[^,]*,/, ''), 'base64'),
+              );
+              saved += 1;
+            } catch {
+              // битый XObject не должен ронять всю книгу
+            }
+          }
+          if (!saved) {
+            // Картинки на первой странице нет (шифрование, вектор): старая обложка.
             marker.failed.push(id);
             skipped += 1;
             log(`${id}: на первой странице нет картинки`);
             continue;
           }
-          fs.writeFileSync(
-            path.join(src, `${id}.img`),
-            Buffer.from(dataUrl.replace(/^data:[^,]*,/, ''), 'base64'),
-          );
-          log(`${id}: страница получена`);
+          log(`${id}: картинок ${saved}`);
         } catch (err) {
           failed += 1;
           log(`${id}: ${String(err?.message || err).slice(0, 120)}`);
