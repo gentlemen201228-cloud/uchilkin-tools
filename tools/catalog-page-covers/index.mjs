@@ -121,7 +121,7 @@ function convertBatch(srcDir, outDir) {
   const py = `
 import os, sys
 from collections import defaultdict
-from PIL import Image, ImageFile
+from PIL import Image, ImageFile, ImageStat
 # Часть сканов — JPEG 2000 с обрезанным хвостом: Pillow иначе откажется.
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 src, out = sys.argv[1], sys.argv[2]
@@ -147,6 +147,13 @@ for ident, paths in sorted(groups.items()):
         # Обложка — вертикальная картинка. Ландшафтные сканы, скриншоты
         # просмотрщика и слишком мелкие страницы оставляем со старой обложкой.
         if h < 400 or w < 260 or not (0.5 <= w / h <= 0.95):
+            continue
+        # Пустая или полностью чёрная страница — не обложка: лучше старая
+        # миниатюра, чем чёрный прямоугольник.
+        gray = im.convert('L')
+        stat = ImageStat.Stat(gray)
+        mean, dev = stat.mean[0], stat.stddev[0]
+        if dev < 6 or mean < 45 or (mean > 235 and dev < 12):
             continue
         area = w * h
         if best is None or area > best[0]:
