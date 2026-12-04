@@ -203,7 +203,11 @@ async function readBody(res) {
 
 async function range(url, start, end) {
   const headers = { Range: end == null ? `bytes=${start}-` : `bytes=${start}-${end}` };
-  const res = await fetch(url, { headers, redirect: 'follow' });
+  const res = await fetch(url, {
+    headers,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(60_000),
+  });
   return { status: res.status, bytes: await readBody(res), headers: res.headers };
 }
 

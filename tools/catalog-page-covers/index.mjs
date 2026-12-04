@@ -39,6 +39,22 @@ const IDS = new Set(
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'page-covers-'));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Один зависший Range-запрос не должен останавливать всю пачку. */
+async function withTimeout(promise, ms, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`таймаут ${label}`)), ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function log(message) {
   console.log(`[page-covers] ${message}`);
 }
@@ -234,14 +250,18 @@ async function main() {
       while (queue.length) {
         const id = queue.shift();
         try {
-          const file = await fetchPdfFile(`${WORKER}/catalog/${encodeURIComponent(id)}.pdf`);
+          const file = await withTimeout(
+            fetchPdfFile(`${WORKER}/catalog/${encodeURIComponent(id)}.pdf`),
+            90_000,
+            id,
+          );
           if (!file) {
             // Сеть/Worker не отдали файл: не помечаем навсегда, попробуем позже.
             failed += 1;
             log(`${id}: PDF не открылся — оставляю на следующий запуск`);
             continue;
           }
-          const dataUrl = await file.pageDataUrl(1);
+          const dataUrl = await withTimeout(file.pageDataUrl(1), 60_000, id);
           if (!dataUrl) {
             // Картинки на первой странице нет (JPX/шифрование): старая обложка.
             marker.failed.push(id);
@@ -253,6 +273,7 @@ async function main() {
             path.join(src, `${id}.img`),
             Buffer.from(dataUrl.replace(/^data:[^,]*,/, ''), 'base64'),
           );
+          log(`${id}: страница получена`);
         } catch (err) {
           failed += 1;
           log(`${id}: ${String(err?.message || err).slice(0, 120)}`);
