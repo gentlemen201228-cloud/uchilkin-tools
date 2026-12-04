@@ -213,6 +213,11 @@ async function uploadBatch(files, marker) {
     if (res.status === 401 || res.status === 403) {
       throw new Error(`HF ${res.status}: ${text.slice(0, 150)}`);
     }
+    // 400 — ошибка в самом коммите (например, битый base64), повторять
+    // её бессмысленно: восемь пауз по четыре минуты только тянут запуск.
+    if (res.status !== 429 && res.status < 500) {
+      throw new Error(`HF ${res.status}: ${text.slice(0, 400)}`);
+    }
     const header = Number(res.headers.get('retry-after')) || 0;
     const wait = Math.min(240_000, header ? header * 1000 + 5000 : 10_000 * 2 ** attempt);
     log(`HF занят (${res.status}) — пауза ${Math.round(wait / 1000)} с`);
