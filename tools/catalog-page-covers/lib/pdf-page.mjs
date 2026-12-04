@@ -206,7 +206,7 @@ async function range(url, start, end) {
   const res = await fetch(url, {
     headers,
     redirect: 'follow',
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(90_000),
   });
   return { status: res.status, bytes: await readBody(res), headers: res.headers };
 }

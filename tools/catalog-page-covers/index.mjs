@@ -133,7 +133,7 @@ def looks_like_cover(im):
     # Обложка — цветная или залитая фоном до краёв. Титульный лист, оглавление
     # и разворот с текстом почти белые по краям и почти без цвета, поэтому
     # для них оставляем прежнюю миниатюру с источника.
-    small = im.copy()
+    small = im.convert('RGB')
     small.thumbnail((300, 420))
     w, h = small.size
     px = small.load()
@@ -300,11 +300,20 @@ async function main() {
       while (queue.length) {
         const id = queue.shift();
         try {
-          const file = await withTimeout(
-            fetchPdfFile(`${WORKER}/catalog/${encodeURIComponent(id)}.pdf`),
-            90_000,
-            id,
-          );
+          // Worker после простоя отвечает медленно: одна попытка часто
+          // упирается в таймаут, вторая проходит.
+          let file = null;
+          for (let attempt = 0; attempt < 2 && !file; attempt += 1) {
+            try {
+              file = await withTimeout(
+                fetchPdfFile(`${WORKER}/catalog/${encodeURIComponent(id)}.pdf`),
+                120_000,
+                id,
+              );
+            } catch {
+              if (attempt === 1) throw new Error('PDF не открылся');
+            }
+          }
           if (!file) {
             // Сеть/Worker не отдали файл: не помечаем навсегда, попробуем позже.
             failed += 1;
